@@ -92,9 +92,6 @@ export function FleetView({
     )
   }
 
-  // Simple curved lineage SVG connector when children exist
-  const graphH = Math.max(84, childNodes.length * 42)
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div className="ac-card">
@@ -138,9 +135,15 @@ export function FleetView({
               {renderNodeCard(rootNode)}
               {childNodes.length > 0 && (
                 <div style={{ display: 'grid', gridTemplateColumns: '28px minmax(0, 1fr)', gap: 4, alignItems: 'stretch' }}>
-                  <svg width="28" height={graphH} viewBox={`0 0 28 ${graphH}`} preserveAspectRatio="none">
+                  <svg
+                    width="28"
+                    height="100%"
+                    viewBox={`0 0 28 ${childNodes.length * 100}`}
+                    preserveAspectRatio="none"
+                    style={{ height: '100%', display: 'block' }}
+                  >
                     {childNodes.map((cn, idx) => {
-                      const yEnd = ((idx + 0.5) / childNodes.length) * graphH
+                      const yEnd = (idx + 0.5) * 100
                       const color = HUE_OF[cn.kind]
                       return (
                         <g key={cn.id}>
@@ -149,15 +152,33 @@ export function FleetView({
                             fill="none"
                             stroke={color}
                             strokeWidth="2"
+                            vectorEffect="non-scaling-stroke"
                             strokeDasharray={cn.status === 'running' ? '4 3' : undefined}
                           />
-                          <circle cx="25" cy={yEnd} r="3" fill={color} />
                         </g>
                       )
                     })}
                   </svg>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {childNodes.map(renderNodeCard)}
+                    {childNodes.map(cn => (
+                      <div key={cn.id} style={{ position: 'relative' }}>
+                        <span
+                          style={{
+                            position: 'absolute',
+                            left: -7,
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            width: 7,
+                            height: 7,
+                            borderRadius: '50%',
+                            background: HUE_OF[cn.kind],
+                            boxShadow: '0 0 0 2px var(--bg-card)',
+                            zIndex: 2,
+                          }}
+                        />
+                        {renderNodeCard(cn)}
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}

@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1280px; height: 640px; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: radial-gradient(1200px 800px at 20% 18%, #162e54 0%, #0f1f3a 48%, #091324 100%);
+    color: #fff;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .left {
+    position: absolute;
+    left: 54px;
+    top: 96px;
+    width: 530px;
+  }
+  .eyebrow {
+    color: #60a5fa;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 3px;
+  }
+  h1 {
+    margin-top: 12px;
+    font-size: 64px;
+    font-weight: 800;
+    letter-spacing: -1.5px;
+  }
+  .subtitle {
+    margin-top: 20px;
+    font-size: 22px;
+    line-height: 1.44;
+    color: #cbd5e1;
+    font-weight: 500;
+  }
+  .subtitle .dim { color: #94a3b8; font-size: 19px; }
+
+  .bar {
+    margin-top: 26px;
+    height: 12px;
+    border-radius: 6px;
+    background: linear-gradient(90deg,
+      #6366f1 0%, #6366f1 9%,
+      #f59e0b 9%, #f59e0b 21%,
+      #22c55e 21%, #22c55e 26%,
+      #a855f7 26%, #a855f7 32%,
+      #f97316 32%, #f97316 37%,
+      #3b82f6 37%, #3b82f6 61%,
+      #14b8a6 61%, #14b8a6 100%);
+  }
+  .legend {
+    margin-top: 11px;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 11px;
+    font-size: 13.5px;
+    color: #cbd5e1;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .legend .dot {
+    display: inline-block;
+    width: 10px; height: 10px;
+    border-radius: 3px;
+    margin-right: 5px;
+    vertical-align: -1px;
+  }
+
+  .btn-row { margin-top: 28px; display: flex; gap: 12px; }
+  .btn {
+    font-size: 16px;
+    font-weight: 700;
+    padding: 12px 18px;
+    border-radius: 12px;
+    background: #3b82f6;
+    color: #fff;
+  }
+  .btn.teal {
+    background: #0d9488;
+  }
+  .btn .ico { margin-right: 7px; font-weight: 500; }
+
+  .chip-row { margin-top: 14px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .chip {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: #cbd5e1;
+    border: 1.5px solid #334e70;
+    border-radius: 999px;
+    padding: 8px 16px;
+    background: rgba(15, 31, 58, 0.45);
+  }
+
+  .card {
+    position: absolute;
+    left: 618px;
+    top: 86px;
+    width: 620px;
+    background: #ffffff;
+    border-radius: 16px;
+    padding: 10px;
+    box-shadow: 0 28px 72px rgba(0, 0, 0, 0.5);
+  }
+  .shot {
+    border-radius: 10px;
+    overflow: hidden;
+    height: 448px;
+    background: #f4f6fa;
+    border: 1px solid #e2e8f0;
+  }
+  .shot img {
+    width: 100%;
+    display: block;
+  }
+</style>
+</head>
+<body>
+  <div class="left">
+    <div class="eyebrow">ANTIGRAVITY PLUGIN · MCP APP</div>
+    <h1>agy-context</h1>
+    <div class="subtitle">
+      Context Insights, Trajectory Replay &amp; DSH MCP.<br/>
+      <span class="dim">See what your agent&rsquo;s context window carries — and look straight inside DeepSeek Harness MCP runs.</span>
+    </div>
+    <div class="bar"></div>
+    <div class="legend">
+      <span><span class="dot" style="background:#6366f1"></span>System</span>
+      <span><span class="dot" style="background:#f59e0b"></span>Tools</span>
+      <span><span class="dot" style="background:#22c55e"></span>User</span>
+      <span><span class="dot" style="background:#a855f7"></span>Inject</span>
+      <span><span class="dot" style="background:#f97316"></span>Skill</span>
+      <span><span class="dot" style="background:#3b82f6"></span>Assistant</span>
+      <span><span class="dot" style="background:#14b8a6"></span>Result</span>
+    </div>
+    <div class="btn-row">
+      <div class="btn"><span class="ico">▤</span>Context Dashboard</div>
+      <div class="btn teal"><span class="ico">⚡</span>DSH MCP Inspector</div>
+    </div>
+    <div class="chip-row">
+      <div class="chip">Execution Trajectory</div>
+      <div class="chip">Context Timeline</div>
+      <div class="chip">Agent Fleet</div>
+      <div class="chip">/context Command</div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="shot">
+      <img src="../../docs/context-overview.png" alt="AGY Context Dashboard" />
+    </div>
+  </div>
+</body>
+</html>
