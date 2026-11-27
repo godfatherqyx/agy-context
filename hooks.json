@@ -1,0 +1,42 @@
+{
+  "agy-context-tracker": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./dist/track-context.mjs",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "call_mcp_tool|mcp_deepseek-harness_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./dist/track-context.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "call_mcp_tool|mcp_deepseek-harness_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./dist/track-context.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./dist/track-context.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

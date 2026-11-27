@@ -1,0 +1,18 @@
+{
+  "name": "agy-context",
+  "displayName": "AGY Context",
+  "version": "0.1.0",
+  "description": "Context window composition, token/cost/timing insights, timeline, file/command activity, Agent Fleet network, and deep inspection of DeepSeek Harness (DSH) MCP runs.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "godfatherqyx",
+    "url": "https://github.com/godfatherqyx"
+  },
+  "homepage": "https://github.com/godfatherqyx/agy-context",
+  "repository": "https://github.com/godfatherqyx/agy-context",
+  "suggestedPrompts": [
+    "Open AGY Context dashboard for the current conversation",
+    "Inspect all DeepSeek Harness (DSH) MCP calls and internal tool steps",
+    "Show cross-session Context Insights for the last 7 days"
+  ]
+}
