@@ -266,6 +266,12 @@ test('DSH V4 multi-frame zstd parser decodes multi-frame session completely', ()
     assert.ok(detail.current.tool > 0, 'tool result tokens > 0')
     assert.equal(detail.commands.length, 1)
     assert.equal(detail.commands[0].exitCode, 0)
+    assert.ok(Array.isArray(detail.trajectory) && detail.trajectory.length >= 4, 'DSH trajectory populated')
+    assert.deepEqual(
+      detail.trajectory.map(s => s.kind),
+      ['user', 'thinking', 'tool', 'assistant'],
+      'DSH trajectory preserves chronological execution order',
+    )
   } finally {
     rmSync(fx.base, { recursive: true, force: true })
   }
@@ -309,6 +315,17 @@ test('Antigravity transcript parser + DSH MCP linker pairs parallel calls & chec
       'Fleet includes linked DSH MCP worker node',
     )
     assert.equal(snap.commands.length, 1)
+    assert.ok(Array.isArray(snap.trajectory) && snap.trajectory.length >= 6, 'Antigravity trajectory populated')
+    const trajKinds = snap.trajectory.map(s => s.kind)
+    assert.ok(trajKinds.includes('user'), 'trajectory has user')
+    assert.ok(trajKinds.includes('thinking'), 'trajectory has thinking')
+    assert.ok(trajKinds.includes('tool'), 'trajectory has tool')
+    assert.ok(trajKinds.includes('dsh'), 'trajectory has dsh')
+    assert.ok(trajKinds.includes('compaction'), 'trajectory has compaction')
+    assert.ok(trajKinds.includes('assistant'), 'trajectory has assistant')
+    const dshTraj = snap.trajectory.find(s => s.kind === 'dsh')
+    assert.equal(dshTraj.dshSessionId, fx.dshSessionId)
+    assert.equal(dshTraj.dshSteps, 2)
 
     const step3 = res[1].result.structuredContent
     assert.equal(step3.title, 'call_mcp_tool')

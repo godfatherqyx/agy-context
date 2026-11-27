@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { CAT_COLOR, CATEGORIES, fmtDuration, fmtTokens } from '../../shared/categories.js'
-import { catLabel, t } from '../../shared/i18n.js'
+import { t } from '../../shared/i18n.js'
 import type { Category, Locale, RequestPoint, TimelineGranularity, TimelineMode } from '../../shared/types.js'
 
 interface TimelineBarPoint {
@@ -66,6 +66,7 @@ export function TimelineCard({
   requests,
   pinnedStep,
   onSelectStep,
+  onJumpTrajectory,
   defaultGranularity = 'step',
   defaultMode = 'total',
   defaultDurationCurve = true,
@@ -74,6 +75,7 @@ export function TimelineCard({
   requests: RequestPoint[]
   pinnedStep: number | null
   onSelectStep: (step: number | null) => void
+  onJumpTrajectory?: (step: number) => void
   defaultGranularity?: TimelineGranularity
   defaultMode?: TimelineMode
   defaultDurationCurve?: boolean
@@ -83,6 +85,7 @@ export function TimelineCard({
   const [overview, setOverview] = useState(false)
   const [showDuration, setShowDuration] = useState(defaultDurationCurve)
   const [hoveredKey, setHoveredKey] = useState<number | null>(null)
+  const [hoveredTurn, setHoveredTurn] = useState<number | null>(null)
 
   const bars: TimelineBarPoint[] = useMemo(() => {
     if (granularity === 'turn') return aggregateByTurn(requests)
@@ -145,14 +148,14 @@ export function TimelineCard({
 
   const chartH = 148
   const padTop = 18
-  const padBot = 18
+  const padBot = 14
   const plotH = chartH - padTop - padBot
   const baselineY = mode === 'delta' && maxNegative > 0
     ? padTop + (maxPositive / (maxPositive + maxNegative)) * plotH
     : padTop + plotH
 
-  const colW = overview ? Math.max(4, Math.min(28, Math.floor(620 / Math.max(1, bars.length)))) : 18
-  const gap = overview ? 1 : 4
+  const colW = overview ? Math.max(3, Math.min(26, Math.floor(620 / Math.max(1, bars.length)))) : 15
+  const gap = overview ? 1 : 3
   const svgW = Math.max(320, bars.length * (colW + gap) + 16)
 
   const scalePos = (v: number) => (v / (maxPositive + maxNegative || 1)) * plotH
@@ -163,6 +166,17 @@ export function TimelineCard({
       return `${x.toFixed(1)},${y.toFixed(1)}`
     })
     .join(' ')
+
+  // Turn groups for the turn ribbon underneath
+  const turnBands = useMemo(() => {
+    const groups: Array<{ turn: number; count: number; firstStep: number }> = []
+    for (const b of bars) {
+      const last = groups[groups.length - 1]
+      if (last && last.turn === b.turn) last.count++
+      else groups.push({ turn: b.turn, count: 1, firstStep: b.step })
+    }
+    return groups
+  }, [bars])
 
   return (
     <div className="ac-card">
@@ -204,102 +218,170 @@ export function TimelineCard({
         <div className="ac-empty">{t(locale, 'timeline.empty')}</div>
       ) : (
         <>
-          <div className="ac-timeline-scroll">
-            <svg width={overview ? '100%' : svgW} height={chartH} viewBox={`0 0 ${svgW} ${chartH}`} preserveAspectRatio="none">
-              <line x1={0} y1={baselineY} x2={svgW} y2={baselineY} stroke="var(--bd-1)" strokeWidth="1" />
-              {bars.map((b, i) => {
-                const x = 8 + i * (colW + gap)
-                const isPinned = pinnedStep === b.step
-                const isHovered = hoveredKey === b.step
-                let curTopY = baselineY
-                let curBotY = baselineY
+          <div className="ac-tl-wrap">
+            <div className="ac-tl-axis">
+              <span>{fmtTokens(maxPositive)}</span>
+              <span>{fmtTokens(maxPositive * 0.5)}</span>
+              <span>{mode === 'delta' && maxNegative > 0 ? `-${fmtTokens(maxNegative)}` : '0'}</span>
+            </div>
 
-                const segEls = CATEGORIES.map(cat => {
-                  const val = mode === 'total' ? b.categories[cat.key] : b.deltaCategories[cat.key]
-                  if (val === 0) return null
-                  const h = Math.max(1, scalePos(Math.abs(val)))
-                  if (val > 0) {
-                    curTopY -= h
-                    return <rect key={cat.key} x={x} y={curTopY} width={colW} height={h} fill={CAT_COLOR[cat.key]} rx="1" />
-                  } else {
-                    const y = curBotY
-                    curBotY += h
-                    return <rect key={cat.key} x={x} y={y} width={colW} height={h} fill={CAT_COLOR[cat.key]} opacity="0.7" rx="1" />
-                  }
-                })
+            <div className="ac-timeline-scroll">
+              <svg width={overview ? '100%' : svgW} height={chartH} viewBox={`0 0 ${svgW} ${chartH}`} preserveAspectRatio="none">
+                {[0, 0.25, 0.5, 0.75].map(frac => {
+                  const y = padTop + frac * plotH
+                  return (
+                    <line
+                      key={frac}
+                      x1={0}
+                      y1={y}
+                      x2={svgW}
+                      y2={y}
+                      stroke="var(--bd-0)"
+                      strokeDasharray="3 3"
+                      strokeWidth="1"
+                    />
+                  )
+                })}
+                <line x1={0} y1={baselineY} x2={svgW} y2={baselineY} stroke="var(--bd-1)" strokeWidth="1" />
 
-                const flagColor = b.milestones.some(m => m.kind === 'error')
-                  ? 'var(--err)'
-                  : b.milestones.some(m => m.kind === 'compaction')
-                    ? '#a855f7'
-                    : b.milestones.some(m => m.kind === 'dsh')
-                      ? '#14b8a6'
-                      : b.milestones.length > 0
-                        ? '#f59e0b'
-                        : null
+                {bars.map((b, i) => {
+                  const x = 8 + i * (colW + gap)
+                  const isPinned = pinnedStep === b.step
+                  const isHovered = hoveredKey === b.step
+                  const dimmed = hoveredTurn !== null && hoveredTurn !== b.turn
+                  let curTopY = baselineY
+                  let curBotY = baselineY
 
-                return (
-                  <g
-                    key={b.key}
-                    style={{ cursor: 'pointer' }}
-                    onMouseEnter={() => setHoveredKey(b.step)}
-                    onMouseLeave={() => setHoveredKey(null)}
-                    onClick={() => onSelectStep(isPinned ? null : b.step)}
-                  >
-                    {(isPinned || isHovered) && (
-                      <rect
-                        x={x - 1}
-                        y={padTop}
-                        width={colW + 2}
-                        height={plotH}
-                        fill="var(--accent)"
-                        opacity="0.12"
-                        rx="2"
-                      />
-                    )}
-                    {segEls}
-                    {flagColor && (
-                      <g>
-                        <line
-                          x1={x + colW / 2}
-                          y1={6}
-                          x2={x + colW / 2}
-                          y2={padTop + 2}
-                          stroke={flagColor}
-                          strokeWidth="1"
-                          strokeDasharray="2 2"
+                  const segEls = CATEGORIES.map(cat => {
+                    const val = mode === 'total' ? b.categories[cat.key] : b.deltaCategories[cat.key]
+                    if (val === 0) return null
+                    const h = Math.max(1, scalePos(Math.abs(val)))
+                    if (val > 0) {
+                      curTopY -= h
+                      return <rect key={cat.key} x={x} y={curTopY} width={colW} height={h} fill={CAT_COLOR[cat.key]} rx="1" />
+                    } else {
+                      const y = curBotY
+                      curBotY += h
+                      return <rect key={cat.key} x={x} y={y} width={colW} height={h} fill={CAT_COLOR[cat.key]} opacity="0.72" rx="1" />
+                    }
+                  })
+
+                  const flagColor = b.milestones.some(m => m.kind === 'error')
+                    ? 'var(--red)'
+                    : b.milestones.some(m => m.kind === 'compaction')
+                      ? 'var(--purple)'
+                      : b.milestones.some(m => m.kind === 'dsh')
+                        ? 'var(--teal)'
+                        : b.milestones.length > 0
+                          ? 'var(--amber)'
+                          : null
+
+                  return (
+                    <g
+                      key={b.key}
+                      style={{ cursor: 'pointer', opacity: dimmed ? 0.32 : 1 }}
+                      onMouseEnter={() => setHoveredKey(b.step)}
+                      onMouseLeave={() => setHoveredKey(null)}
+                      onClick={() => onSelectStep(isPinned ? null : b.step)}
+                    >
+                      {(isPinned || isHovered) && (
+                        <rect
+                          x={x - 1}
+                          y={padTop}
+                          width={colW + 2}
+                          height={plotH}
+                          fill="var(--accent)"
+                          opacity="0.14"
+                          rx="2"
                         />
-                        <circle cx={x + colW / 2} cy={6} r={3} fill={flagColor} />
-                      </g>
-                    )}
-                  </g>
-                )
-              })}
-              {showDuration && bars.length > 1 && (
-                <polyline
-                  fill="none"
-                  stroke="#f59e0b"
-                  strokeWidth="1.5"
-                  strokeLinejoin="round"
-                  points={durationPoints}
-                  pointerEvents="none"
-                />
+                      )}
+                      {segEls}
+                      {flagColor && (
+                        <g>
+                          <line
+                            x1={x + colW / 2}
+                            y1={6}
+                            x2={x + colW / 2}
+                            y2={padTop + 2}
+                            stroke={flagColor}
+                            strokeWidth="1"
+                            strokeDasharray="2 2"
+                          />
+                          <circle cx={x + colW / 2} cy={6} r={3} fill={flagColor} />
+                        </g>
+                      )}
+                    </g>
+                  )
+                })}
+
+                {showDuration && bars.length > 1 && (
+                  <>
+                    <polyline
+                      fill="none"
+                      stroke="var(--bg-card)"
+                      strokeWidth="3.5"
+                      strokeLinejoin="round"
+                      points={durationPoints}
+                      pointerEvents="none"
+                    />
+                    <polyline
+                      fill="none"
+                      stroke="var(--amber)"
+                      strokeWidth="1.5"
+                      strokeLinejoin="round"
+                      points={durationPoints}
+                      pointerEvents="none"
+                    />
+                  </>
+                )}
+              </svg>
+
+              {!overview && (
+                <div className="ac-turns-strip" style={{ width: svgW, paddingLeft: 8 }}>
+                  {turnBands.map(tb => (
+                    <div
+                      key={tb.turn}
+                      className={`ac-turn-band ${hoveredTurn === tb.turn ? 'on' : ''}`}
+                      style={{ width: tb.count * (colW + gap) - gap }}
+                      onMouseEnter={() => setHoveredTurn(tb.turn)}
+                      onMouseLeave={() => setHoveredTurn(null)}
+                      onClick={() => onSelectStep(tb.firstStep)}
+                    >
+                      T{tb.turn}
+                    </div>
+                  ))}
+                </div>
               )}
-            </svg>
+            </div>
+
+            {showDuration && (
+              <div className="ac-tl-axis ac-tl-axis-r">
+                <span>{fmtDuration(maxDur)}</span>
+                <span>{fmtDuration(maxDur * 0.5)}</span>
+                <span>0s</span>
+              </div>
+            )}
           </div>
 
           {activeBar && (
             <div className="ac-brief">
-              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 6, fontSize: 11 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 6, fontSize: 11 }}>
                 <strong>
                   Turn {activeBar.turn} · Step {activeBar.step}
                 </strong>
-                <span style={{ color: 'var(--fg-1)' }}>
-                  Est: {fmtTokens(activeBar.total)} ({activeBar.deltaTotal >= 0 ? `+${fmtTokens(activeBar.deltaTotal)}` : fmtTokens(activeBar.deltaTotal)})
-                  {activeBar.actualInput !== undefined && ` · Actual In: ${fmtTokens(activeBar.actualInput)}`}
-                  {activeBar.actualOutput !== undefined && ` · Out: ${fmtTokens(activeBar.actualOutput)}`}
-                  {` · ${fmtDuration(activeBar.durationMs)}`}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ color: 'var(--fg-1)' }}>
+                    Est: {fmtTokens(activeBar.total)} ({activeBar.deltaTotal >= 0 ? `+${fmtTokens(activeBar.deltaTotal)}` : fmtTokens(activeBar.deltaTotal)})
+                    {activeBar.actualInput !== undefined && ` · In: ${fmtTokens(activeBar.actualInput)}`}
+                    {activeBar.actualOutput !== undefined && ` · Out: ${fmtTokens(activeBar.actualOutput)}`}
+                    {` · ${fmtDuration(activeBar.durationMs)}`}
+                  </span>
+                  {onJumpTrajectory && (
+                    <button className="ac-btn sm" onClick={() => onJumpTrajectory(activeBar.step)}>
+                      {t(locale, 'tab.trajectory')} #{activeBar.step}
+                    </button>
+                  )}
+                </div>
               </div>
               {activeBar.brief?.user && (
                 <div className="ac-brief-row">

@@ -1,5 +1,5 @@
 import type { App } from '@modelcontextprotocol/ext-apps'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { fmtDateTime, fmtDuration, fmtPct, fmtTimeShort, fmtTokens } from '../../shared/categories.js'
 import { t } from '../../shared/i18n.js'
 import { formatCost } from '../../shared/pricing.js'
@@ -11,7 +11,9 @@ import type {
   Locale,
 } from '../../shared/types.js'
 import { CommandExecutionsCard, ContextBrowserCard, FileActivityCard } from './DetailCards.js'
+import { ContentViewer } from './MarkdownBlock.js'
 import { TimelineCard } from './TimelineCard.js'
+import { TrajectoryView } from './TrajectoryView.js'
 import { StackedCompositionBar, TimingDonutCard, TokenDonutCard } from './shared.js'
 
 export function DshMcpView({
@@ -39,7 +41,7 @@ export function DshMcpView({
   const [loading, setLoading] = useState(false)
   const [subtab, setSubtab] = useState<'trace' | 'browser' | 'files' | 'cmds'>('trace')
   const [pinnedStep, setPinnedStep] = useState<number | null>(null)
-  const [expandedTraceIds, setExpandedTraceIds] = useState<Set<string>>(() => new Set())
+  const [rawPrompt, setRawPrompt] = useState(false)
 
   useEffect(() => {
     if (initialDshSessionId) {
@@ -72,11 +74,7 @@ export function DshMcpView({
     }
   }, [app, scope])
 
-  const activeCall = useMemo(
-    () => sessionDshCalls.find(c => c.id === selectedCallId) ?? null,
-    [sessionDshCalls, selectedCallId],
-  )
-
+  const activeCall = sessionDshCalls.find(c => c.id === selectedCallId) ?? null
   const targetSessionId = activeCall?.sessionId ?? selectedSessionId
 
   useEffect(() => {
@@ -107,11 +105,6 @@ export function DshMcpView({
     }
   }, [app, targetSessionId, activeCall?.cwd])
 
-  const traceItems = useMemo(() => {
-    if (!detail) return []
-    return detail.browserItems.filter(it => it.cat === 'tool' || it.cat === 'assistant' || it.cat === 'user')
-  }, [detail])
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div className="ac-card">
@@ -128,7 +121,7 @@ export function DshMcpView({
         </div>
 
         <div className="ac-dsh-split">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 680, overflowY: 'auto' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 720, overflowY: 'auto' }}>
             {scope === 'session' ? (
               sessionDshCalls.length === 0 ? (
                 <div className="ac-empty">{t(locale, 'dsh.empty')}</div>
@@ -139,6 +132,7 @@ export function DshMcpView({
                     <button
                       key={c.id}
                       className={`ac-dsh-item ${selected ? 'selected' : ''}`}
+                      style={{ borderTop: '2.5px solid var(--teal)' }}
                       onClick={() => {
                         setSelectedCallId(c.id)
                         setSelectedSessionId(c.sessionId ?? null)
@@ -148,7 +142,17 @@ export function DshMcpView({
                         <strong>{c.toolName}</strong>
                         <span className={`ac-status-pill ac-status-${c.state}`}>{c.state}</span>
                       </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--fg-0)', textAlign: 'left', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+                      <div
+                        style={{
+                          fontSize: 11.5,
+                          color: 'var(--fg-0)',
+                          textAlign: 'left',
+                          overflow: 'hidden',
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
+                        }}
+                      >
                         {c.task}
                       </div>
                       <div className="ac-card-sub">
@@ -174,6 +178,7 @@ export function DshMcpView({
                   <button
                     key={s.sessionId}
                     className={`ac-dsh-item ${selected ? 'selected' : ''}`}
+                    style={{ borderTop: '2.5px solid var(--teal)' }}
                     onClick={() => {
                       setSelectedCallId(null)
                       setSelectedSessionId(s.sessionId)
@@ -202,9 +207,14 @@ export function DshMcpView({
                     {activeCall.jobId || activeCall.toolName}
                     <span className={`ac-status-pill ac-status-${activeCall.state}`}>{activeCall.state}</span>
                   </span>
-                  <span className="ac-card-sub">
-                    {activeCall.sessionId ? `session: ${activeCall.sessionId}` : ''} · {fmtDateTime(activeCall.startedAt)}
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="ac-card-sub">
+                      {activeCall.sessionId ? `session: ${activeCall.sessionId}` : ''} · {fmtDateTime(activeCall.startedAt)}
+                    </span>
+                    <button className="ac-btn sm" onClick={() => setRawPrompt(v => !v)}>
+                      {rawPrompt ? t(locale, 'browser.markdown') : t(locale, 'browser.raw')}
+                    </button>
+                  </div>
                 </div>
                 {activeCall.state === 'running' && activeCall.sessionId && (
                   <div className="ac-card-sub" style={{ color: 'var(--accent)' }}>
@@ -212,15 +222,20 @@ export function DshMcpView({
                   </div>
                 )}
                 <div>
-                  <div style={{ fontWeight: 600, fontSize: 11, marginBottom: 4 }}>{t(locale, 'dsh.promptTitle')}</div>
-                  <pre className="ac-code">{activeCall.task}</pre>
+                  <div style={{ fontWeight: 600, fontSize: 11, color: 'var(--fg-1)', marginBottom: 4 }}>
+                    {t(locale, 'dsh.promptTitle')}
+                  </div>
+                  <ContentViewer content={activeCall.task} raw={rawPrompt} />
                 </div>
                 {(activeCall.answer || activeCall.answerPreview || activeCall.errors?.length) && (
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 11, marginBottom: 4 }}>{t(locale, 'dsh.answerTitle')}</div>
-                    <pre className="ac-code">
-                      {activeCall.answer || activeCall.answerPreview || activeCall.errors?.join('\n')}
-                    </pre>
+                  <div style={{ borderTop: 'var(--line-fine)', paddingTop: 6 }}>
+                    <div style={{ fontWeight: 600, fontSize: 11, color: 'var(--fg-1)', marginBottom: 4 }}>
+                      {t(locale, 'dsh.answerTitle')}
+                    </div>
+                    <ContentViewer
+                      content={activeCall.answer || activeCall.answerPreview || activeCall.errors?.join('\n') || ''}
+                      raw={rawPrompt}
+                    />
                   </div>
                 )}
               </div>
@@ -240,32 +255,37 @@ export function DshMcpView({
                   <div className="ac-card-hdr">
                     <span className="ac-card-title">
                       {detail.title || detail.id}
-                      <span className="ac-card-sub">({detail.provider ? `${detail.provider} · ` : ''}{detail.model ?? 'unknown'})</span>
+                      <span className="ac-card-sub">
+                        ({detail.provider ? `${detail.provider} · ` : ''}
+                        {detail.model ?? 'unknown'})
+                      </span>
                     </span>
                     <button className="ac-btn sm" onClick={() => onOpenDshAsMainSession(detail.id)}>
                       {t(locale, 'dsh.openFullSession')}
                     </button>
                   </div>
-                  <div className="ac-kpi-grid">
-                    <div className="ac-stat">
-                      <span className="ac-stat-lbl">{t(locale, 'stats.steps')}</span>
-                      <span className="ac-stat-val">{detail.steps}</span>
-                      <span className="ac-stat-sub">{t(locale, 'stats.turns')}: {detail.turns}</span>
+                  <div className="ac-core-kpis">
+                    <div className="ac-kv steps">
+                      <b>{detail.steps}</b>
+                      <span>{t(locale, 'stats.steps')}</span>
                     </div>
-                    <div className="ac-stat">
-                      <span className="ac-stat-lbl">{t(locale, 'stats.toolCalls')}</span>
-                      <span className="ac-stat-val">{detail.toolCalls}</span>
-                      <span className="ac-stat-sub">{t(locale, 'timing.total')}: {fmtDuration(detail.timing.wallMs)}</span>
+                    <div className="ac-kv turns">
+                      <b>{detail.turns}</b>
+                      <span>{t(locale, 'stats.turns')}</span>
                     </div>
-                    <div className="ac-stat">
-                      <span className="ac-stat-lbl">{t(locale, 'tokens.total')}</span>
-                      <span className="ac-stat-val">{fmtTokens(detail.tokens.totalBilledTokens)}</span>
-                      <span className="ac-stat-sub">{t(locale, 'stats.cacheHit')}: {fmtPct(detail.tokens.cacheHitRate)}</span>
+                    <div className="ac-kv">
+                      <b>{detail.toolCalls}</b>
+                      <span>{t(locale, 'stats.toolCalls')}</span>
                     </div>
-                    <div className="ac-stat">
-                      <span className="ac-stat-lbl">{t(locale, 'stats.cost')}</span>
-                      <span className="ac-stat-val">{formatCost(detail.costUsd, currency)}</span>
-                      <span className="ac-stat-sub">{fmtTokens(detail.current.total)} / {fmtTokens(detail.contextWindow)}</span>
+                    <div className="ac-kv">
+                      <b>{fmtDuration(detail.timing.wallMs)}</b>
+                      <span>{t(locale, 'timing.total')}</span>
+                    </div>
+                    <div className="ac-kv ac-kv-wide">
+                      <b>{formatCost(detail.costUsd, currency)}</b>
+                      <span>
+                        {fmtTokens(detail.tokens.totalBilledTokens)} · {fmtPct(detail.tokens.cacheHitRate)}
+                      </span>
                     </div>
                   </div>
                   <StackedCompositionBar
@@ -299,6 +319,7 @@ export function DshMcpView({
                     toolsMs={detail.timing.toolsMs}
                     otherMs={detail.timing.otherMs}
                     avgTps={detail.timing.avgTps}
+                    spans={detail.timing.spans}
                   />
                 </div>
 
@@ -313,7 +334,7 @@ export function DshMcpView({
                   <div className="ac-card-hdr">
                     <div className="ac-pills">
                       <button className={`ac-pill ${subtab === 'trace' ? 'on' : ''}`} onClick={() => setSubtab('trace')}>
-                        {t(locale, 'dsh.subtabTrace')} ({traceItems.length})
+                        {t(locale, 'dsh.subtabTrace')} ({detail.trajectory.length})
                       </button>
                       <button className={`ac-pill ${subtab === 'browser' ? 'on' : ''}`} onClick={() => setSubtab('browser')}>
                         {t(locale, 'dsh.subtabBrowser')} ({detail.browserItems.length})
@@ -328,41 +349,15 @@ export function DshMcpView({
                   </div>
 
                   {subtab === 'trace' && (
-                    <div className="ac-browser-list">
-                      {traceItems.map(it => {
-                        const open = expandedTraceIds.has(it.id)
-                        return (
-                          <div key={it.id} className="ac-row-item">
-                            <div
-                              className="ac-row-top"
-                              onClick={() =>
-                                setExpandedTraceIds(prev => {
-                                  const next = new Set(prev)
-                                  if (next.has(it.id)) next.delete(it.id)
-                                  else next.add(it.id)
-                                  return next
-                                })
-                              }
-                            >
-                              <div className="ac-row-title">
-                                <span>{open ? '▾' : '▸'}</span>
-                                <span className="ac-status-pill ac-status-idle">{it.cat}</span>
-                                <strong>{it.title}</strong>
-                                {it.subtitle && <span className="ac-card-sub">{it.subtitle}</span>}
-                                {it.toolStatus && (
-                                  <span className={`ac-status-pill ac-status-${it.toolStatus}`}>{it.toolStatus}</span>
-                                )}
-                              </div>
-                              <div className="ac-row-meta">
-                                <span>#{it.step}</span>
-                                <span>{fmtTokens(it.tokens)}</span>
-                              </div>
-                            </div>
-                            {open && <pre className="ac-code">{it.preview}</pre>}
-                          </div>
-                        )
-                      })}
-                    </div>
+                    <TrajectoryView
+                      app={app}
+                      locale={locale}
+                      sessionId={detail.id}
+                      sessionKind="dsh"
+                      steps={detail.trajectory}
+                      highlightStep={pinnedStep}
+                      nested
+                    />
                   )}
                 </div>
 

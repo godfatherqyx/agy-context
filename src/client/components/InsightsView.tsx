@@ -41,8 +41,7 @@ export function InsightsView({
         if (!hay.includes(q)) return false
       }
       if (tallyFilter && !s.workspace.toLowerCase().includes(tallyFilter.toLowerCase())) {
-        // Soft filter when workspace chip clicked
-        return true
+        return false
       }
       return true
     })
@@ -56,6 +55,10 @@ export function InsightsView({
 
   const maxDailyTok = useMemo(
     () => Math.max(1, ...(overview?.daily7d ?? []).map(d => d.tokens)),
+    [overview],
+  )
+  const maxDailyCost = useMemo(
+    () => Math.max(0.0001, ...(overview?.daily7d ?? []).map(d => d.costUsd)),
     [overview],
   )
   const maxHeatTok = useMemo(
@@ -74,6 +77,54 @@ export function InsightsView({
   const weeks: typeof overview.heatmap56d[] = []
   for (let i = 0; i < overview.heatmap56d.length; i += 7) {
     weeks.push(overview.heatmap56d.slice(i, i + 7))
+  }
+
+  const renderTallyCard = (
+    titleKey: string,
+    items: OverviewResponse['skills'],
+    dotColor: string,
+    clickableWorkspace = false,
+  ) => {
+    const maxC = items[0]?.count ?? 1
+    return (
+      <div className="ac-card" style={{ height: 245 }}>
+        <div className="ac-card-hdr">
+          <span className="ac-card-title">{t(locale, titleKey)}</span>
+          <span className="ac-card-sub">{items.length}</span>
+        </div>
+        {items.length === 0 ? (
+          <div className="ac-empty">—</div>
+        ) : (
+          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {items.map(it => {
+              const active = clickableWorkspace && tallyFilter === it.name
+              return (
+                <button
+                  key={it.name}
+                  className={`ac-tally-row ${active ? 'on' : ''}`}
+                  onClick={() => {
+                    if (clickableWorkspace) setTallyFilter(active ? null : it.name)
+                    else setSearch(it.name)
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: dotColor, flex: 'none' }} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: 'var(--font-mono)', fontSize: 11 }}>
+                      {it.name}
+                    </span>
+                  </span>
+                  <span className="ac-card-sub">{it.count}</span>
+                  <span
+                    className="ac-tally-bar"
+                    style={{ width: `${Math.max(8, (it.count / maxC) * 86)}%`, background: dotColor }}
+                  />
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    )
   }
 
   return (
@@ -102,59 +153,84 @@ export function InsightsView({
             </div>
           </div>
         </div>
-
-        <div className="ac-kpi-grid">
-          <div className="ac-stat">
-            <span className="ac-stat-lbl">{t(locale, 'insights.sessions')}</span>
-            <span className="ac-stat-val">{overview.kpis.sessionCount}</span>
-            <span className="ac-stat-sub">AGY {overview.kpis.antigravityCount} · DSH {overview.kpis.dshCount}</span>
-          </div>
-          <div className="ac-stat">
-            <span className="ac-stat-lbl">{t(locale, 'tokens.total')}</span>
-            <span className="ac-stat-val">{fmtTokens(overview.kpis.billedTokens)}</span>
-            <span className="ac-stat-sub">{t(locale, 'stats.cacheHit')}: {fmtPct(overview.kpis.cacheHitRate)}</span>
-          </div>
-          <div className="ac-stat">
-            <span className="ac-stat-lbl">{t(locale, 'stats.cost')}</span>
-            <span className="ac-stat-val">{formatCost(overview.kpis.costUsd, currency)}</span>
-            <span className="ac-stat-sub">{t(locale, 'stats.turns')}: {overview.kpis.turns}</span>
-          </div>
-          <div className="ac-stat">
-            <span className="ac-stat-lbl">{t(locale, 'stats.toolCalls')}</span>
-            <span className="ac-stat-val">{overview.kpis.toolCalls}</span>
-            <span className="ac-stat-sub">DSH MCP: {overview.kpis.dshMcpRuns}</span>
-          </div>
-          <div className="ac-stat">
-            <span className="ac-stat-lbl">{t(locale, 'timing.total')}</span>
-            <span className="ac-stat-val">{fmtDuration(overview.kpis.wallMs)}</span>
-          </div>
-        </div>
       </div>
 
-      <div className="ac-grid-2">
+      {/* Top 3-column row matching dsh-context */}
+      <div className="ac-grid-3">
+        <div className="ac-card">
+          <div className="ac-card-hdr">
+            <span className="ac-card-title">KPI</span>
+            <span className="ac-card-sub">
+              AGY {overview.kpis.antigravityCount} · DSH {overview.kpis.dshCount}
+            </span>
+          </div>
+          <div className="ac-grid-2" style={{ gap: 7 }}>
+            <div className="ac-stat">
+              <span className="ac-stat-lbl">{t(locale, 'insights.sessions')}</span>
+              <span className="ac-stat-val">{overview.kpis.sessionCount}</span>
+              <span className="ac-stat-sub">{t(locale, 'stats.turns')}: {overview.kpis.turns}</span>
+            </div>
+            <div className="ac-stat">
+              <span className="ac-stat-lbl">{t(locale, 'tokens.total')}</span>
+              <span className="ac-stat-val">{fmtTokens(overview.kpis.billedTokens)}</span>
+              <span className="ac-stat-sub">{t(locale, 'stats.cacheHit')}: {fmtPct(overview.kpis.cacheHitRate)}</span>
+            </div>
+            <div className="ac-stat">
+              <span className="ac-stat-lbl">{t(locale, 'stats.cost')}</span>
+              <span className="ac-stat-val">{formatCost(overview.kpis.costUsd, currency)}</span>
+              <span className="ac-stat-sub">DSH MCP: {overview.kpis.dshMcpRuns}</span>
+            </div>
+            <div className="ac-stat">
+              <span className="ac-stat-lbl">{t(locale, 'stats.toolCalls')}</span>
+              <span className="ac-stat-val">{overview.kpis.toolCalls}</span>
+              <span className="ac-stat-sub">{fmtDuration(overview.kpis.wallMs)}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* 7-Day Paired Bars (Tokens + Cost) */}
         <div className="ac-card">
           <div className="ac-card-hdr">
             <span className="ac-card-title">{t(locale, 'insights.daily7d')}</span>
+            <div style={{ display: 'flex', gap: 8, fontSize: 10, color: 'var(--fg-1)' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                <span className="ac-dot" style={{ background: 'var(--blue)' }} />
+                Tokens
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                <span className="ac-dot" style={{ background: 'var(--green)' }} />
+                Cost
+              </span>
+            </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 112, paddingTop: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 118, paddingTop: 14, flex: 1 }}>
             {overview.daily7d.map(d => {
-              const hPct = (d.tokens / maxDailyTok) * 100
+              const tokH = (d.tokens / maxDailyTok) * 100
+              const costH = (d.costUsd / maxDailyCost) * 100
               return (
                 <div
                   key={d.day}
-                  style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, height: '100%', justifyContent: 'flex-end' }}
+                  style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, height: '100%', justifyContent: 'flex-end' }}
                   title={`${d.day}: ${fmtTokens(d.tokens)} tok · ${formatCost(d.costUsd, currency)}`}
                 >
-                  <span style={{ fontSize: 9.5, color: 'var(--fg-1)' }}>{d.tokens > 0 ? fmtTokens(d.tokens) : ''}</span>
-                  <div
-                    style={{
-                      width: '100%',
-                      maxWidth: 28,
-                      height: `${Math.max(d.tokens > 0 ? 6 : 2, hPct)}%`,
-                      background: selectedDay === d.day ? '#f59e0b' : 'var(--accent)',
-                      borderRadius: '4px 4px 1px 1px',
-                    }}
-                  />
+                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: '82%', width: '100%', justifyContent: 'center' }}>
+                    <div
+                      style={{
+                        width: 9,
+                        height: `${Math.max(d.tokens > 0 ? 6 : 2, tokH)}%`,
+                        background: 'color-mix(in srgb, var(--blue) 78%, transparent)',
+                        borderRadius: '3px 3px 0 0',
+                      }}
+                    />
+                    <div
+                      style={{
+                        width: 9,
+                        height: `${Math.max(d.costUsd > 0 ? 6 : 2, costH)}%`,
+                        background: 'color-mix(in srgb, var(--green) 78%, transparent)',
+                        borderRadius: '3px 3px 0 0',
+                      }}
+                    />
+                  </div>
                   <span style={{ fontSize: 9.5, color: 'var(--fg-2)' }}>{d.day.slice(5)}</span>
                 </div>
               )
@@ -162,6 +238,7 @@ export function InsightsView({
           </div>
         </div>
 
+        {/* 8-Week Activity Heatmap */}
         <div className="ac-card">
           <div className="ac-card-hdr">
             <span className="ac-card-title">{t(locale, 'insights.heatmap')}</span>
@@ -171,24 +248,43 @@ export function InsightsView({
               </button>
             )}
           </div>
-          <div className="ac-heatmap">
-            {weeks.map((wk, wi) => (
-              <div key={wi} className="ac-heat-col">
-                {wk.map(cell => {
-                  const intensity = cell.tokens > 0 ? Math.max(0.2, Math.min(1, cell.tokens / maxHeatTok)) : 0
-                  const bg = intensity > 0 ? `rgba(79, 70, 229, ${intensity.toFixed(2)})` : 'var(--bg-2)'
-                  return (
-                    <button
-                      key={cell.day}
-                      className={`ac-heat-cell ${selectedDay === cell.day ? 'selected' : ''}`}
-                      style={{ background: bg }}
-                      title={`${cell.day}: ${fmtTokens(cell.tokens)} tok (${cell.sessions} sessions)`}
-                      onClick={() => onSelectDay(selectedDay === cell.day ? null : cell.day)}
-                    />
-                  )
-                })}
-              </div>
-            ))}
+          <div className="ac-heatmap-wrap" style={{ margin: 'auto 0' }}>
+            <div className="ac-heatmap">
+              {weeks.map((wk, wi) => (
+                <div key={wi} className="ac-heat-col">
+                  {wk.map(cell => {
+                    const ratio = cell.tokens > 0 ? cell.tokens / maxHeatTok : 0
+                    const alpha = ratio === 0 ? 0 : ratio < 0.25 ? 0.28 : ratio < 0.5 ? 0.5 : ratio < 0.75 ? 0.72 : 0.92
+                    const bg = alpha > 0 ? `color-mix(in srgb, var(--blue) ${Math.round(alpha * 100)}%, transparent)` : undefined
+                    return (
+                      <button
+                        key={cell.day}
+                        className={`ac-heat-cell ${selectedDay === cell.day ? 'selected' : ''}`}
+                        style={bg ? { background: bg } : undefined}
+                        title={`${cell.day}: ${fmtTokens(cell.tokens)} tok (${cell.sessions} sessions)`}
+                        onClick={() => onSelectDay(selectedDay === cell.day ? null : cell.day)}
+                      />
+                    )
+                  })}
+                </div>
+              ))}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 3, alignSelf: 'flex-end', fontSize: 10, color: 'var(--fg-2)' }}>
+              <span>{t(locale, 'insights.less')}</span>
+              {[0, 0.28, 0.5, 0.72, 0.92].map((a, i) => (
+                <span
+                  key={i}
+                  className="ac-heat-cell"
+                  style={{
+                    width: 10,
+                    height: 10,
+                    cursor: 'default',
+                    ...(a > 0 ? { background: `color-mix(in srgb, var(--blue) ${Math.round(a * 100)}%, transparent)` } : {}),
+                  }}
+                />
+              ))}
+              <span>{t(locale, 'insights.more')}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -209,57 +305,24 @@ export function InsightsView({
         />
       </div>
 
-      <div className="ac-grid-3">
-        <div className="ac-card">
-          <div className="ac-card-hdr">
-            <span className="ac-card-title">{t(locale, 'insights.skills')}</span>
-          </div>
-          {overview.skills.length === 0 ? (
-            <div className="ac-empty">—</div>
-          ) : (
-            <div className="ac-scroll-list" style={{ maxHeight: 160 }}>
-              {overview.skills.map(sk => (
-                <div key={sk.name} className="ac-donut-line">
-                  <span>{sk.name}</span>
-                  <span className="ac-card-sub">{sk.count}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="ac-card">
-          <div className="ac-card-hdr">
-            <span className="ac-card-title">{t(locale, 'insights.tools')}</span>
-          </div>
-          <div className="ac-scroll-list" style={{ maxHeight: 160 }}>
-            {overview.tools.map(tl => (
-              <div key={tl.name} className="ac-donut-line">
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tl.name}</span>
-                <span className="ac-card-sub">{tl.count}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="ac-card">
-          <div className="ac-card-hdr">
-            <span className="ac-card-title">{t(locale, 'insights.commands')}</span>
-          </div>
-          <div className="ac-scroll-list" style={{ maxHeight: 160 }}>
-            {overview.commands.map(cm => (
-              <div key={cm.name} className="ac-donut-line">
-                <span>{cm.name}</span>
-                <span className="ac-card-sub">{cm.count}</span>
-              </div>
-            ))}
-          </div>
-        </div>
+      {/* 4-column Tally Tiles matching dsh-context */}
+      <div className="ac-grid-4">
+        {renderTallyCard('insights.skills', overview.skills, 'var(--orange)')}
+        {renderTallyCard('insights.tools', overview.tools, 'var(--blue)')}
+        {renderTallyCard('insights.commands', overview.commands, 'var(--teal)')}
+        {renderTallyCard('insights.workspaces', overview.workspaces, 'var(--indigo)', true)}
       </div>
 
       <div className="ac-card">
         <div className="ac-card-hdr">
-          <span className="ac-card-title">{t(locale, 'insights.sessions')} ({filteredSessions.length})</span>
+          <span className="ac-card-title">
+            {t(locale, 'insights.sessions')} ({filteredSessions.length})
+            {tallyFilter && (
+              <button className="ac-btn sm" onClick={() => setTallyFilter(null)}>
+                {tallyFilter.split('/').pop()} ×
+              </button>
+            )}
+          </span>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
             <div className="ac-pills">
               {(['recent', 'tokens', 'context'] as const).map(s => (
@@ -273,7 +336,7 @@ export function InsightsView({
               value={search}
               onChange={e => setSearch(e.target.value)}
               placeholder={t(locale, 'insights.searchSessions')}
-              style={{ width: 180 }}
+              style={{ width: 185 }}
             />
           </div>
         </div>
@@ -285,10 +348,7 @@ export function InsightsView({
               <button
                 key={`${s.kind}-${s.id}`}
                 className="ac-session-card"
-                onClick={() => {
-                  setTallyFilter(null)
-                  onOpenSession(s.id, s.kind)
-                }}
+                onClick={() => onOpenSession(s.id, s.kind)}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                   <span className={`ac-status-pill ${s.kind === 'dsh' ? 'ac-status-finished' : 'ac-status-running'}`}>

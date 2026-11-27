@@ -92,7 +92,7 @@ export const TOOLS = [
         },
         tab: {
           type: 'string',
-          enum: ['insights', 'context', 'dsh', 'fleet'],
+          enum: ['insights', 'context', 'trajectory', 'dsh', 'fleet'],
           description: 'Optional initial tab to open.',
         },
         dshSessionId: {
@@ -264,6 +264,7 @@ function dshDetailToSnapshot(d: DshSessionDetail): SessionSnapshot {
       events: [],
     },
     dshCalls: [],
+    trajectory: d.trajectory,
   }
 }
 

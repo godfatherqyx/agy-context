@@ -18,9 +18,13 @@
 
 ### 2. 上下文仪表板（AGY Context / 右侧辅助面板 & `/context` 命令）
 - **当前上下文构成条**：7 类分类着色（系统提示词、工具定义、用户消息、注入内容、技能注入、助手消息、工具结果）及压缩/最大输出预留显示。
-- **交互式上下文时间线**：支持 **Step / Turn** 粒度、**全量 / 增量（Delta）** 模式、**总览（Overview）** 压缩视图与 **耗时曲线** 叠加，悬停或点击固定某一步的 `User / In / Response` 摘要与里程碑旗标（压缩、技能、切换模型、错误、子代理、DSH MCP）。
-- **上下文浏览器（Context Browser）**：按 7 大类分组折叠，支持搜索与 Assistant `Thinking / Tools / Answer` 过滤；展开条目时按需从 `transcript_full.jsonl` 加载完整未截断内容（支持 Raw / 视图切换）。
-- **上下文事件 / 文件活动 / 命令执行**：追踪压缩 (`CHECKPOINT`)、注入、技能加载与错误事件；按 Read / Written / Searched / Images 统计文件增删行数，点击文件名可直接调用 `com.google.antigravity/toggle-aux-pane` 在 Antigravity 侧栏中打开对应文件；统计命令程序分布与退出码。
+- **交互式上下文时间线**：支持 **Step / Turn** 粒度、**全量 / 增量（Delta）** 模式、**总览（Overview）** 压缩视图、**轮次色带** 与 **耗时曲线** 叠加，悬停或点击固定某一步的 `User / In / Response` 摘要与里程碑旗标（压缩、技能、切换模型、错误、子代理、DSH MCP）。
+- **上下文浏览器（Context Browser）**：按 7 大类分组折叠，支持搜索、增量徽标与 Assistant `Thinking / Tools / Answer` 过滤；展开条目时按需从 `transcript_full.jsonl` 加载完整未截断内容（支持 Markdown 渲染 / Raw 切换）。
+- **上下文事件 / 文件活动 / 命令执行**：追踪压缩 (`CHECKPOINT`)、注入、技能加载与错误事件；按 Read / Written / Searched / Images 统计文件增删行数，点击文件名可直接调用 `com.google.antigravity/toggle-aux-pane` 在 Antigravity 侧栏中打开对应文件；双栏展示命令统计、最慢/失败高亮、程序分布与退出码。
+
+### 3. 执行轨迹回放（Trajectory Tab）
+- **完整执行流回放**：按时间顺序展示 `用户输入 → 模型思考 → 工具调用与参数/结果 → 回复 → 压缩/注入事件 → DSH MCP 委派`，支持按类型与轮次筛选、关键字搜索、一键展开/收起及跳转上下文面板。
+- **嵌套 DSH 子轨迹展开**：在轨迹中的任意 DSH MCP 节点上可直接点击「展开 DSH 内部执行轨迹」，原位查看 DSH 内部每一步思考与工具执行。
 
 ### 3. DSH MCP 深度透视（DSH MCP Tab · 本项目新增核心能力）
 当你在 Antigravity 中通过 `deepseek-harness` MCP（`dsh_run`、`dsh_task_start`、`dsh_task_status`、`dsh_task_result`）委派任务给 DSH 干活时：

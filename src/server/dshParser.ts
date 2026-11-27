@@ -21,6 +21,7 @@ import type {
   OverviewSessionCard,
   RequestPoint,
   TimingSpan,
+  TrajectoryStep,
 } from '../shared/types.js'
 import {
   FileActivityTracker,
@@ -367,6 +368,7 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
   const requests: RequestPoint[] = []
   const fileTracker = new FileActivityTracker()
   const commands: CommandExecution[] = []
+  const trajectory: TrajectoryStep[] = []
   const toolTally: Record<string, number> = {}
   const programTally: Record<string, number> = {}
 
@@ -518,6 +520,18 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
         hasMore: txt.length > 240,
         skillName: cat === 'skill' ? String(src?.name ?? '') : undefined,
       })
+      trajectory.push({
+        id: `traj-dsh-${seq}`,
+        step: currentStep || 1,
+        turn: currentTurn || 1,
+        time,
+        kind: cat === 'user' ? 'user' : 'inject',
+        title: cat === 'skill' ? `Skill: ${String(src?.name ?? 'skill')}` : cat === 'inject' ? `Injected (${srcKind})` : `User Turn ${currentTurn || 1}`,
+        preview: txt.slice(0, 320),
+        hasMore: txt.length > 320,
+        tokens: tok,
+        browserItemId: itemId,
+      })
       if (cat === 'inject' || cat === 'skill') {
         contextEvents.push({
           id: `dsh-ev-${seq}`,
@@ -588,6 +602,44 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
       const mDur = stepStartTime > 0 ? Math.max(0, time - stepStartTime) : 0
       modelMs += mDur
       if (mDur > 0) spans.push({ kind: 'model', start: stepStartTime, end: time })
+
+      const msgStep = typeof data.step === 'number' ? data.step : currentStep
+      const msgTurn = typeof data.turn === 'number' ? data.turn : currentTurn
+      if (formatted.reasoningText) {
+        trajectory.push({
+          id: `traj-dsh-think-${seq}`,
+          step: msgStep,
+          turn: msgTurn,
+          time,
+          durationMs: mDur > 0 ? mDur : undefined,
+          kind: 'thinking',
+          title: 'Reasoning',
+          preview: formatted.reasoningText.slice(0, 320),
+          hasMore: formatted.reasoningText.length > 320 || formatted.text.length > 320,
+          tokens: rTok,
+          model,
+          browserItemId: itemId,
+        })
+      }
+      if (formatted.answerText || formatted.callNames.length === 0) {
+        trajectory.push({
+          id: `traj-dsh-ans-${seq}`,
+          step: msgStep,
+          turn: msgTurn,
+          time,
+          durationMs: !formatted.reasoningText && mDur > 0 ? mDur : undefined,
+          kind: 'assistant',
+          title: 'Assistant Response',
+          preview: formatted.answerText.slice(0, 320),
+          hasMore: formatted.answerText.length > 320 || formatted.text.length > 320,
+          tokens: aTok || uOut,
+          model,
+          actualInputTokens: uIn + uCacheRead + uCacheWrite,
+          actualCacheReadTokens: uCacheRead,
+          actualOutputTokens: uOut,
+          browserItemId: itemId,
+        })
+      }
 
       const cats = snapshotCurrentCategories()
       const tot = Object.values(cats).reduce((a, b) => a + b, 0)
@@ -699,6 +751,25 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
         toolStatus: isErr ? 'error' : 'ok',
       })
 
+      trajectory.push({
+        id: `traj-dsh-tool-${callId}`,
+        step: typeof data.step === 'number' ? data.step : currentStep,
+        turn: typeof data.turn === 'number' ? data.turn : currentTurn,
+        time,
+        durationMs: dur > 0 ? dur : undefined,
+        kind: 'tool',
+        title: toolName,
+        subtitle: callInfo ? callInfo.argsRaw.slice(0, 110) : undefined,
+        preview: outText.slice(0, 320),
+        hasMore: outText.length > 320 || (callInfo?.argsRaw.length ?? 0) > 110,
+        tokens: tok,
+        toolName,
+        toolSource: toolName.startsWith('mcp') ? 'mcp' : 'dsh-builtin',
+        toolStatus: isErr ? 'error' : 'ok',
+        argsPreview: callInfo?.argsRaw,
+        browserItemId: itemId,
+      })
+
       if (callInfo) {
         const lname = toolName.toLowerCase()
         if (lname === 'bash' || lname === 'shell' || lname === 'run_command' || lname === 'exec') {
@@ -752,6 +823,17 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
           time,
           title: `Compaction (${surfOp.startSeq}..${surfOp.endSeq})`,
           tokenDelta: -removedTok,
+        })
+        trajectory.push({
+          id: `traj-dsh-cmp-${seq}`,
+          step: currentStep,
+          turn: currentTurn,
+          time,
+          kind: 'compaction',
+          title: `Context Compaction (-${removedTok} est. tok)`,
+          preview: `Compacted sequence range ${surfOp.startSeq}..${surfOp.endSeq}`,
+          hasMore: false,
+          tokens: removedTok,
         })
       }
     }
@@ -869,6 +951,7 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
     commands,
     toolTally,
     programTally,
+    trajectory,
   }
 
   setCached(filePath, fst.size, fst.mtimeMs, detail)

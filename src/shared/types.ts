@@ -290,6 +290,47 @@ export interface DshMcpCallRecord {
   dshSummary?: DshSummaryPreview
 }
 
+export type TrajectoryKind =
+  | 'user'
+  | 'thinking'
+  | 'tool'
+  | 'assistant'
+  | 'compaction'
+  | 'inject'
+  | 'error'
+  | 'dsh'
+
+export interface TrajectoryStep {
+  id: string
+  step: number
+  turn: number
+  time: number
+  durationMs?: number
+  kind: TrajectoryKind
+  title: string
+  subtitle?: string
+  preview: string
+  hasMore: boolean
+  tokens: number
+  model?: string
+  actualInputTokens?: number
+  actualCacheReadTokens?: number
+  actualOutputTokens?: number
+  toolName?: string
+  toolSource?: string
+  toolStatus?: 'ok' | 'error' | 'running'
+  argsPreview?: string
+  browserItemId?: string
+  dshSessionId?: string
+  dshJobId?: string
+  dshState?: string
+  dshTask?: string
+  dshAnswer?: string
+  dshModel?: string
+  dshSteps?: number
+  dshToolCalls?: number
+}
+
 export interface SessionSnapshot {
   id: string
   kind: SessionKind
@@ -334,6 +375,7 @@ export interface SessionSnapshot {
     events: FleetSwimlaneEvent[]
   }
   dshCalls: DshMcpCallRecord[]
+  trajectory: TrajectoryStep[]
 }
 
 export interface DshToolSchemaItem {
@@ -381,6 +423,7 @@ export interface DshSessionDetail {
     answer?: string
     state?: string
   }
+  trajectory: TrajectoryStep[]
 }
 
 export interface OverviewSessionCard {

@@ -17,8 +17,9 @@ import { DshMcpView } from './components/DshMcpView.js'
 import { FleetView } from './components/FleetView.js'
 import { InsightsView } from './components/InsightsView.js'
 import { SettingsModal } from './components/SettingsModal.js'
+import { TrajectoryView } from './components/TrajectoryView.js'
 
-type TabKey = 'insights' | 'context' | 'dsh' | 'fleet'
+type TabKey = 'insights' | 'context' | 'trajectory' | 'dsh' | 'fleet'
 
 const DEFAULT_PREFS: UserPreferences = {
   locale: 'zh',
@@ -49,6 +50,7 @@ function DashboardApp() {
   const [sessionKind, setSessionKind] = useState<SessionKind>('antigravity')
   const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null)
   const [dshDeepTarget, setDshDeepTarget] = useState<string | null>(null)
+  const [highlightStep, setHighlightStep] = useState<number | null>(null)
 
   const [range, setRange] = useState<OverviewResponse['range']>('30d')
   const [sourceFilter, setSourceFilter] = useState<OverviewResponse['sourceFilter']>('all')
@@ -111,7 +113,7 @@ function DashboardApp() {
   useEffect(() => {
     app.ontoolinput = ({ arguments: args }) => {
       const a = (args ?? {}) as Record<string, unknown>
-      if (a.tab === 'insights' || a.tab === 'context' || a.tab === 'dsh' || a.tab === 'fleet') {
+      if (a.tab === 'insights' || a.tab === 'context' || a.tab === 'trajectory' || a.tab === 'dsh' || a.tab === 'fleet') {
         setTab(a.tab)
       }
       if (typeof a.dshSessionId === 'string' && a.dshSessionId) {
@@ -185,7 +187,13 @@ function DashboardApp() {
   const handleOpenSession = (id: string, kind: SessionKind) => {
     setSessionId(id)
     setSessionKind(kind)
+    setHighlightStep(null)
     setTab('context')
+  }
+
+  const handleJumpTrajectory = (step: number) => {
+    setHighlightStep(step)
+    setTab('trajectory')
   }
 
   const agyList = overview?.sessions.filter(s => s.kind === 'antigravity') ?? []
@@ -205,6 +213,12 @@ function DashboardApp() {
           </button>
           <button className={`ac-tab ${tab === 'context' ? 'active' : ''}`} onClick={() => setTab('context')}>
             {t(locale, 'tab.context')}
+          </button>
+          <button className={`ac-tab ${tab === 'trajectory' ? 'active' : ''}`} onClick={() => setTab('trajectory')}>
+            {t(locale, 'tab.trajectory')}
+            {snapshot && snapshot.trajectory.length > 0 && (
+              <span className="ac-badge">{snapshot.trajectory.length}</span>
+            )}
           </button>
           <button className={`ac-tab ${tab === 'dsh' ? 'active' : ''}`} onClick={() => setTab('dsh')}>
             {t(locale, 'tab.dsh')}
@@ -311,6 +325,25 @@ function DashboardApp() {
               defaultDurationCurve={prefs.showDurationCurve}
               onInspectDsh={handleInspectDsh}
               onOpenFleet={() => setTab('fleet')}
+              onJumpTrajectory={handleJumpTrajectory}
+            />
+          ) : (
+            <div className="ac-card">
+              <div className="ac-empty">{loading ? 'Loading...' : 'No session selected'}</div>
+            </div>
+          ))}
+
+        {tab === 'trajectory' &&
+          (snapshot ? (
+            <TrajectoryView
+              app={app}
+              locale={locale}
+              sessionId={snapshot.id}
+              sessionKind={snapshot.kind}
+              steps={snapshot.trajectory}
+              highlightStep={highlightStep}
+              onLocateContext={() => setTab('context')}
+              onInspectDsh={handleInspectDsh}
             />
           ) : (
             <div className="ac-card">

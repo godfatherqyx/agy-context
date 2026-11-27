@@ -1,8 +1,9 @@
 import type { App } from '@modelcontextprotocol/ext-apps'
+import { useState } from 'react'
 import { z } from 'zod'
-import { RING_COLOR, RING_ORDER, fmtDuration, fmtTokens } from '../../shared/categories.js'
+import { RING_COLOR, RING_ORDER, fmtDuration, fmtPct, fmtTokens } from '../../shared/categories.js'
 import { catLabel, ringLabel, t } from '../../shared/i18n.js'
-import type { Category, Locale, RingCategory } from '../../shared/types.js'
+import type { Category, Locale, RingCategory, TimingSpan } from '../../shared/types.js'
 
 const TogglePaneResultSchema = z.object({ isError: z.boolean().optional() }).passthrough()
 
@@ -26,11 +27,15 @@ export function DonutChart({
   centerLabel,
   centerValue,
   size = 96,
+  hoveredKey,
+  onHover,
 }: {
   slices: Array<{ key: string; label: string; color: string; value: number }>
   centerLabel: string
   centerValue: string
   size?: number
+  hoveredKey?: string | null
+  onHover?: (key: string | null) => void
 }) {
   const positive = slices.filter(s => s.value > 0)
   const total = positive.reduce((a, b) => a + b.value, 0)
@@ -41,36 +46,47 @@ export function DonutChart({
 
   let offset = 0
   return (
-    <svg width={size} height={size} viewBox="0 0 96 96" style={{ flex: 'none' }}>
-      <circle cx={cx} cy={cy} r={r} fill="none" stroke="var(--bd-0)" strokeWidth="12" />
-      {total > 0 &&
-        positive.map(s => {
-          const frac = s.value / total
-          const dash = frac * circ
-          const el = (
-            <circle
-              key={s.key}
-              cx={cx}
-              cy={cy}
-              r={r}
-              fill="none"
-              stroke={s.color}
-              strokeWidth="12"
-              strokeDasharray={`${dash} ${circ - dash}`}
-              strokeDashoffset={-offset}
-              transform={`rotate(-90 ${cx} ${cy})`}
-            />
-          )
-          offset += dash
-          return el
-        })}
-      <text x={cx} y={cy - 3} textAnchor="middle" fill="var(--fg-1)" fontSize="8">
-        {centerLabel}
-      </text>
-      <text x={cx} y={cy + 10} textAnchor="middle" fill="var(--fg-0)" fontSize="11" fontWeight="700">
-        {centerValue}
-      </text>
-    </svg>
+    <div className="ac-donut-wrap">
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 96 96"
+        className={hoveredKey ? 'ac-donut-dim' : ''}
+        style={{ display: 'block' }}
+      >
+        <circle cx={cx} cy={cy} r={r} fill="none" stroke="var(--bd-0)" strokeWidth="12" />
+        {total > 0 &&
+          positive.map(s => {
+            const frac = s.value / total
+            const dash = frac * circ
+            const el = (
+              <circle
+                key={s.key}
+                cx={cx}
+                cy={cy}
+                r={r}
+                fill="none"
+                stroke={s.color}
+                strokeWidth="12"
+                strokeDasharray={`${dash} ${circ - dash}`}
+                strokeDashoffset={-offset}
+                transform={`rotate(-90 ${cx} ${cy})`}
+                className={`ac-donut-seg ${hoveredKey === s.key ? 'on' : ''}`}
+                onMouseEnter={() => onHover?.(s.key)}
+                onMouseLeave={() => onHover?.(null)}
+              />
+            )
+            offset += dash
+            return el
+          })}
+        <text x={cx} y={cy - 3} textAnchor="middle" fill="var(--fg-1)" fontSize="8">
+          {centerLabel}
+        </text>
+        <text x={cx} y={cy + 10} textAnchor="middle" fill="var(--fg-0)" fontSize="11" fontWeight="700">
+          {centerValue}
+        </text>
+      </svg>
+    </div>
   )
 }
 
@@ -91,6 +107,7 @@ export function TokenDonutCard({
   cacheRead?: number
   output?: number
 }) {
+  const [hovered, setHovered] = useState<string | null>(null)
   const slices = RING_ORDER.map(k => ({
     key: k,
     label: ringLabel(locale, k),
@@ -114,17 +131,24 @@ export function TokenDonutCard({
           slices={slices}
           centerLabel={t(locale, 'tokens.total')}
           centerValue={fmtTokens(totalBilled)}
+          hoveredKey={hovered}
+          onHover={setHovered}
         />
         <div className="ac-donut-list">
           {slices
             .filter(s => s.value > 0)
             .map(s => (
-              <div key={s.key} className="ac-donut-line">
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <div
+                key={s.key}
+                className={`ac-donut-line ${hovered === s.key ? 'on' : hovered ? 'dim' : ''}`}
+                onMouseEnter={() => setHovered(s.key)}
+                onMouseLeave={() => setHovered(null)}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
                   <span className="ac-dot" style={{ background: s.color }} />
-                  <span>{s.label}</span>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.label}</span>
                 </span>
-                <span style={{ color: 'var(--fg-1)' }}>
+                <span style={{ color: 'var(--fg-1)', flex: 'none' }}>
                   {fmtTokens(s.value)} ({sum > 0 ? ((s.value / sum) * 100).toFixed(0) : 0}%)
                 </span>
               </div>
@@ -132,7 +156,16 @@ export function TokenDonutCard({
         </div>
       </div>
       {uncached !== undefined && (
-        <div className="ac-legend" style={{ borderTop: '1px solid var(--bd-0)', paddingTop: 5 }}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '4px 12px',
+            borderTop: 'var(--line-fine)',
+            paddingTop: 6,
+            marginTop: 'auto',
+          }}
+        >
           <span className="ac-card-sub">{t(locale, 'tokens.uncached')}: {fmtTokens(uncached)}</span>
           <span className="ac-card-sub">{t(locale, 'tokens.cacheRead')}: {fmtTokens(cacheRead)}</span>
           <span className="ac-card-sub">{t(locale, 'tokens.output')}: {fmtTokens(output)}</span>
@@ -149,6 +182,7 @@ export function TimingDonutCard({
   toolsMs,
   otherMs,
   avgTps,
+  spans,
 }: {
   locale: Locale
   wallMs: number
@@ -156,12 +190,40 @@ export function TimingDonutCard({
   toolsMs: number
   otherMs: number
   avgTps?: number | null
+  spans?: TimingSpan[]
 }) {
+  const [hovered, setHovered] = useState<string | null>(null)
   const slices = [
-    { key: 'model', label: t(locale, 'timing.model'), color: '#3b82f6', value: modelMs },
-    { key: 'tools', label: t(locale, 'timing.tools'), color: '#14b8a6', value: toolsMs },
+    { key: 'model', label: t(locale, 'timing.model'), color: 'var(--blue)', value: modelMs },
+    { key: 'tools', label: t(locale, 'timing.tools'), color: 'var(--teal)', value: toolsMs },
     { key: 'other', label: t(locale, 'timing.other'), color: '#94a3b8', value: otherMs },
   ]
+
+  // Compact chronological timing strip segments
+  const stripSegs: Array<{ left: number; width: number; color: string }> = []
+  if (spans && spans.length > 0 && wallMs > 0) {
+    let cursor = 0
+    for (const sp of spans.slice(0, 120)) {
+      const dur = Math.max(0, sp.end - sp.start)
+      if (dur <= 0) continue
+      const w = (dur / wallMs) * 100
+      if (cursor >= 100) break
+      stripSegs.push({
+        left: cursor,
+        width: Math.min(w, 100 - cursor),
+        color: sp.kind === 'model' ? 'var(--blue)' : sp.kind === 'tools' ? 'var(--teal)' : '#94a3b8',
+      })
+      cursor += w
+    }
+  } else if (wallMs > 0) {
+    const mW = (modelMs / wallMs) * 100
+    const tW = (toolsMs / wallMs) * 100
+    const oW = Math.max(0, 100 - mW - tW)
+    if (mW > 0) stripSegs.push({ left: 0, width: mW, color: 'var(--blue)' })
+    if (tW > 0) stripSegs.push({ left: mW, width: tW, color: 'var(--teal)' })
+    if (oW > 0) stripSegs.push({ left: mW + tW, width: oW, color: '#94a3b8' })
+  }
+
   return (
     <div className="ac-card">
       <div className="ac-card-hdr">
@@ -175,10 +237,17 @@ export function TimingDonutCard({
           slices={slices}
           centerLabel={t(locale, 'timing.total')}
           centerValue={fmtDuration(wallMs)}
+          hoveredKey={hovered}
+          onHover={setHovered}
         />
         <div className="ac-donut-list">
           {slices.map(s => (
-            <div key={s.key} className="ac-donut-line">
+            <div
+              key={s.key}
+              className={`ac-donut-line ${hovered === s.key ? 'on' : hovered ? 'dim' : ''}`}
+              onMouseEnter={() => setHovered(s.key)}
+              onMouseLeave={() => setHovered(null)}
+            >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                 <span className="ac-dot" style={{ background: s.color }} />
                 <span>{s.label}</span>
@@ -190,6 +259,27 @@ export function TimingDonutCard({
           ))}
         </div>
       </div>
+
+      {wallMs > 0 && (
+        <div className="ac-tstrip" style={{ marginTop: 'auto' }}>
+          <div className="ac-tstrip-bar">
+            {stripSegs.map((seg, i) => (
+              <div
+                key={i}
+                className="ac-tstrip-seg"
+                style={{ left: `${seg.left}%`, width: `${Math.max(0.5, seg.width)}%`, background: seg.color }}
+              />
+            ))}
+          </div>
+          <div className="ac-tstrip-axis">
+            <span>0</span>
+            <span>{fmtDuration(wallMs * 0.25)}</span>
+            <span>{fmtDuration(wallMs * 0.5)}</span>
+            <span>{fmtDuration(wallMs * 0.75)}</span>
+            <span>{fmtDuration(wallMs)}</span>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -207,69 +297,96 @@ export function StackedCompositionBar({
   maxOutputTokens: number
   total: number
 }) {
+  const [hoveredCat, setHoveredCat] = useState<Category | null>(null)
   const items: Array<{ key: Category; color: string; val: number }> = [
-    { key: 'system', color: '#6366f1', val: categories.system },
-    { key: 'tools', color: '#f59e0b', val: categories.tools },
-    { key: 'user', color: '#22c55e', val: categories.user },
-    { key: 'inject', color: '#a855f7', val: categories.inject },
-    { key: 'skill', color: '#f97316', val: categories.skill },
-    { key: 'assistant', color: '#3b82f6', val: categories.assistant },
-    { key: 'tool', color: '#14b8a6', val: categories.tool },
+    { key: 'system', color: 'var(--indigo)', val: categories.system },
+    { key: 'tools', color: 'var(--amber)', val: categories.tools },
+    { key: 'user', color: 'var(--green)', val: categories.user },
+    { key: 'inject', color: 'var(--purple)', val: categories.inject },
+    { key: 'skill', color: 'var(--orange)', val: categories.skill },
+    { key: 'assistant', color: 'var(--blue)', val: categories.assistant },
+    { key: 'tool', color: 'var(--teal)', val: categories.tool },
   ]
   const catSum = items.reduce((a, b) => a + b.val, 0)
   const used = Math.max(total, catSum)
   const win = Math.max(contextWindow, used, 1)
-  const outputReserve = Math.min(maxOutputTokens, Math.round(win * 0.2))
-  const headroom = Math.max(0, Math.round(win * 0.1) - Math.max(0, used - win * 0.7))
-  const free = Math.max(0, win - used - outputReserve)
+  const outputReserve = Math.min(maxOutputTokens, Math.round(win * 0.18))
+  const headroom = Math.round(win * 0.1)
+  const triggerAt = Math.max(0, win - outputReserve - headroom)
+  const free = Math.max(0, win - used - outputReserve - headroom)
 
   return (
-    <div className="ac-bar-wrap">
-      <div className="ac-stacked-bar">
-        {items.map(it => {
-          const pct = (it.val / win) * 100
-          if (pct <= 0) return null
-          return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div className="ac-overview-head">
+        <b>{fmtTokens(used)}</b>
+        <span style={{ color: 'var(--fg-1)', fontSize: 12 }}>
+          / {fmtTokens(win)} {t(locale, 'overview.estimate')}
+        </span>
+        <span className="ac-overview-pct">
+          <b>{fmtPct(used / win)}</b>
+          {t(locale, 'overview.used')} · {t(locale, 'overview.free')}: {fmtTokens(Math.max(0, win - used))}
+        </span>
+      </div>
+
+      <div className="ac-stacked-wrap">
+        <div className={`ac-stacked-bar ${hoveredCat ? 'ac-stacked-dim' : ''}`}>
+          {items.map(it => {
+            const pct = (it.val / win) * 100
+            if (pct <= 0) return null
+            return (
+              <div
+                key={it.key}
+                className={`ac-stacked-seg ${hoveredCat === it.key ? 'on' : ''}`}
+                style={{ width: `${pct}%`, background: it.color }}
+                title={`${catLabel(locale, it.key)}: ${fmtTokens(it.val)} (${fmtPct(it.val / win)})`}
+                onMouseEnter={() => setHoveredCat(it.key)}
+                onMouseLeave={() => setHoveredCat(null)}
+              />
+            )
+          })}
+          {free > 0 && <div style={{ width: `${(free / win) * 100}%` }} />}
+          {headroom > 0 && (
             <div
-              key={it.key}
-              className="ac-stacked-seg"
-              style={{ width: `${pct}%`, background: it.color }}
-              title={`${catLabel(locale, it.key)}: ${fmtTokens(it.val)}`}
+              className="ac-stacked-seg ac-reserve-headroom"
+              style={{ width: `${(headroom / win) * 100}%` }}
+              title={`${t(locale, 'overview.reserveHeadroom')}: ${fmtTokens(headroom)}`}
             />
-          )
-        })}
-        {free > 0 && <div style={{ width: `${(free / win) * 100}%` }} />}
-        {headroom > 0 && (
+          )}
+          {outputReserve > 0 && (
+            <div
+              className="ac-stacked-seg ac-reserve-output"
+              style={{ width: `${(outputReserve / win) * 100}%` }}
+              title={`${t(locale, 'overview.reserveOutput')}: ${fmtTokens(outputReserve)}`}
+            />
+          )}
+        </div>
+        {triggerAt > 0 && triggerAt < win && (
           <div
-            className="ac-stacked-seg ac-reserve-hatch"
-            style={{ width: `${(headroom / win) * 100}%`, opacity: 0.55 }}
-            title={t(locale, 'overview.reserveHeadroom')}
-          />
-        )}
-        {outputReserve > 0 && (
-          <div
-            className="ac-stacked-seg ac-reserve-hatch"
-            style={{ width: `${(outputReserve / win) * 100}%` }}
-            title={`${t(locale, 'overview.reserveOutput')}: ${fmtTokens(outputReserve)}`}
+            className="ac-trigger-line"
+            style={{ left: `${(triggerAt / win) * 100}%` }}
+            title={`Auto-compaction trigger: ${fmtTokens(triggerAt)}`}
           />
         )}
       </div>
+
       <div className="ac-legend">
         {items
           .filter(it => it.val > 0)
           .map(it => (
-            <span key={it.key} className="ac-legend-item">
+            <span
+              key={it.key}
+              className={`ac-legend-item ${hoveredCat === it.key ? 'on' : ''}`}
+              onMouseEnter={() => setHoveredCat(it.key)}
+              onMouseLeave={() => setHoveredCat(null)}
+            >
               <span className="ac-dot" style={{ background: it.color }} />
-              <span>{catLabel(locale, it.key)}</span>
-              <strong style={{ color: 'var(--fg-0)' }}>{fmtTokens(it.val)}</strong>
-              <span style={{ color: 'var(--fg-2)' }}>
-                ({used > 0 ? ((it.val / used) * 100).toFixed(1) : '0'}%)
+              <span style={{ fontWeight: 600 }}>{catLabel(locale, it.key)}</span>
+              <span style={{ marginLeft: 'auto', color: 'var(--fg-1)' }}>
+                <strong style={{ color: 'var(--fg-0)' }}>{fmtTokens(it.val)}</strong> (
+                {used > 0 ? ((it.val / used) * 100).toFixed(1) : '0'}%)
               </span>
             </span>
           ))}
-        <span className="ac-legend-item" style={{ color: 'var(--fg-1)' }}>
-          {t(locale, 'overview.free')}: {fmtTokens(Math.max(0, win - used))} / {fmtTokens(win)}
-        </span>
       </div>
     </div>
   )

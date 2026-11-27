@@ -23,6 +23,7 @@ import type {
   SessionSnapshot,
   StepContentResponse,
   TimingSpan,
+  TrajectoryStep,
 } from '../shared/types.js'
 import {
   FileActivityTracker,
@@ -234,6 +235,7 @@ export function parseAgyTranscript(
   const requests: RequestPoint[] = []
   const fileTracker = new FileActivityTracker()
   const commands: CommandExecution[] = []
+  const trajectory: TrajectoryStep[] = []
   const toolTally: Record<string, number> = {}
   const programTally: Record<string, number> = {}
   const skillTally: Record<string, number> = {}
@@ -263,7 +265,7 @@ export function parseAgyTranscript(
     genDur: number,
     bodyText: string,
     isErr: boolean,
-  ): { browserItemId: string; dshInfo?: { sessionId?: string; jobId?: string; state?: string } } => {
+  ): { browserItemId: string; dshInfo?: { sessionId?: string; jobId?: string; state?: string; task?: string; answer?: string; model?: string } } => {
     const itemId = `agy-step-${genStepIdx}`
     const name = tc.name
     const args = tc.args
@@ -527,7 +529,7 @@ export function parseAgyTranscript(
         dshJobId: jobId,
       })
 
-      return { browserItemId: itemId, dshInfo: { sessionId, jobId, state } }
+      return { browserItemId: itemId, dshInfo: { sessionId, jobId, state, task: taskText, answer: answer ?? answerPreview, model: dshModel } }
     }
 
     return { browserItemId: itemId }
@@ -563,6 +565,18 @@ export function parseAgyTranscript(
         preview: userText.slice(0, 260),
         hasMore: userText.length > 260 || content.length > 260,
       })
+      trajectory.push({
+        id: `traj-agy-user-${stepIdx}`,
+        step: stepIdx,
+        turn,
+        time,
+        kind: 'user',
+        title: `User Turn ${turn}`,
+        preview: userText.slice(0, 320),
+        hasMore: userText.length > 320 || content.length > 320,
+        tokens: tok,
+        browserItemId: itemId,
+      })
     } else if (type === 'SYSTEM_MESSAGE') {
       const tok = estimateTokensFromText(content)
       activeCats.inject += tok
@@ -588,6 +602,18 @@ export function parseAgyTranscript(
         title: 'System Message Injected',
         tokenDelta: tok,
         detail: content.slice(0, 140),
+      })
+      trajectory.push({
+        id: `traj-agy-inj-${stepIdx}`,
+        step: stepIdx,
+        turn: turn || 1,
+        time,
+        kind: 'inject',
+        title: 'System Message Injected',
+        preview: content.slice(0, 320),
+        hasMore: content.length > 320,
+        tokens: tok,
+        browserItemId: itemId,
       })
     } else if (type === 'CHECKPOINT') {
       compactions++
@@ -637,6 +663,20 @@ export function parseAgyTranscript(
         tokenDelta: reclaimed > 0 ? -reclaimed : undefined,
         detail: content.slice(0, 140),
       })
+      trajectory.push({
+        id: `traj-agy-cmp-${stepIdx}`,
+        step: stepIdx,
+        turn: turn || 1,
+        time,
+        kind: 'compaction',
+        title: 'Context Compaction Checkpoint',
+        preview: content.slice(0, 320),
+        hasMore: content.length > 320,
+        tokens: summaryTok,
+        actualInputTokens: inTok + cacheTok,
+        actualOutputTokens: outTok,
+        browserItemId: itemId,
+      })
     } else if (type === 'ERROR_MESSAGE') {
       const errText = String(row.error ?? content ?? 'Error')
       events.push({
@@ -647,6 +687,17 @@ export function parseAgyTranscript(
         time,
         title: 'Execution Error',
         detail: errText.slice(0, 200),
+      })
+      trajectory.push({
+        id: `traj-agy-err-${stepIdx}`,
+        step: stepIdx,
+        turn: turn || 1,
+        time,
+        kind: 'error',
+        title: 'Execution Error',
+        preview: errText.slice(0, 320),
+        hasMore: errText.length > 320,
+        tokens: 0,
       })
     } else if (type === 'PLANNER_RESPONSE') {
       const stepModel = typeof row.model === 'string' ? row.model : model
@@ -753,6 +804,42 @@ export function parseAgyTranscript(
       spans.push({ kind: 'model', start: time - mDur, end: time })
       prevPlannerTime = time
 
+      if (thinking) {
+        trajectory.push({
+          id: `traj-agy-think-${stepIdx}`,
+          step: stepIdx,
+          turn: turn || 1,
+          time,
+          durationMs: mDur,
+          kind: 'thinking',
+          title: 'Model Thinking',
+          preview: thinking.slice(0, 320),
+          hasMore: thinking.length > 320 || content.length > 0,
+          tokens: rTok,
+          model,
+          browserItemId: itemId,
+        })
+      }
+      if (content.trim() || tcNames.length === 0) {
+        trajectory.push({
+          id: `traj-agy-ans-${stepIdx}`,
+          step: stepIdx,
+          turn: turn || 1,
+          time,
+          durationMs: !thinking ? mDur : undefined,
+          kind: 'assistant',
+          title: tcNames.length > 0 ? `Assistant -> ${tcNames.slice(0, 3).join(', ')}` : 'Assistant Response',
+          preview: content.slice(0, 320),
+          hasMore: content.length > 320 || thinking.length > 0,
+          tokens: aTok || outTok,
+          model,
+          actualInputTokens: promptActual > 0 ? promptActual : undefined,
+          actualCacheReadTokens: cacheTok > 0 ? cacheTok : undefined,
+          actualOutputTokens: outTok > 0 ? outTok : undefined,
+          browserItemId: itemId,
+        })
+      }
+
       const cats = { ...activeCats }
       const tot = Object.values(cats).reduce((a, b) => a + b, 0)
       const deltaCats = emptyCategoryMap()
@@ -826,6 +913,37 @@ export function parseAgyTranscript(
         dshJobId: linked.dshInfo?.jobId,
         dshState: linked.dshInfo?.state,
       })
+
+      const sourceLabel = toolName.startsWith('mcp_')
+        ? `mcp:${toolName.replace(/^mcp_/, '').split('_')[0]}`
+        : toolName === 'call_mcp_tool'
+          ? `mcp:${String(tc?.args.ServerName ?? 'mcp')}`
+          : 'agy-builtin'
+
+      trajectory.push({
+        id: `traj-agy-tool-${stepIdx}`,
+        step: stepIdx,
+        turn: turn || 1,
+        time: genEnd,
+        durationMs: dur > 0 ? dur : undefined,
+        kind: linked.dshInfo ? 'dsh' : 'tool',
+        title: linked.dshInfo ? `DSH MCP · ${String(tc?.args.ToolName ?? toolName)}` : toolName,
+        subtitle: tc ? formatToolSummaryLine(toolName, tc.args) : undefined,
+        preview: bodyText.slice(0, 320),
+        hasMore: bodyText.length > 320 || content.length > 320 || (tc?.rawArgs.length ?? 0) > 120,
+        tokens: tok,
+        toolName,
+        toolSource: sourceLabel,
+        toolStatus: linked.dshInfo?.state === 'running' ? 'running' : isErr ? 'error' : 'ok',
+        argsPreview: tc?.rawArgs,
+        browserItemId: linked.browserItemId,
+        dshSessionId: linked.dshInfo?.sessionId,
+        dshJobId: linked.dshInfo?.jobId,
+        dshState: linked.dshInfo?.state,
+        dshTask: linked.dshInfo?.task,
+        dshAnswer: linked.dshInfo?.answer,
+        dshModel: linked.dshInfo?.model,
+      })
     }
   }
 
@@ -859,6 +977,19 @@ export function parseAgyTranscript(
   }
 
   const enrichedDshCalls = enrichDshCalls(rawDshCalls, entry.conversationId, liveIndex, dshHome)
+
+  for (const tr of trajectory) {
+    if (tr.kind !== 'dsh') continue
+    const match = enrichedDshCalls.find(
+      dc => (tr.dshJobId && dc.jobId === tr.dshJobId) || (tr.dshSessionId && dc.sessionId === tr.dshSessionId) || dc.step === tr.step,
+    )
+    if (match) {
+      tr.dshSessionId = tr.dshSessionId || match.sessionId
+      tr.dshModel = match.dshSummary?.model || match.requestedModel || tr.dshModel
+      tr.dshSteps = match.dshSummary?.steps
+      tr.dshToolCalls = match.dshSummary?.toolCalls
+    }
+  }
 
   // Add DSH MCP workers to Fleet
   const rate = lookupModelRate(model)
@@ -1067,6 +1198,7 @@ export function parseAgyTranscript(
       events: fleetEvents,
     },
     dshCalls: enrichedDshCalls,
+    trajectory,
   }
 
   if (agyCache.size >= MAX_AGY_CACHE) {

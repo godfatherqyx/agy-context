@@ -18,6 +18,7 @@ export function ContextView({
   defaultDurationCurve,
   onInspectDsh,
   onOpenFleet,
+  onJumpTrajectory,
 }: {
   app: App
   locale: Locale
@@ -28,9 +29,11 @@ export function ContextView({
   defaultDurationCurve: boolean
   onInspectDsh: (sessionId?: string, jobId?: string) => void
   onOpenFleet: () => void
+  onJumpTrajectory: (step: number) => void
 }) {
   const [pinnedStep, setPinnedStep] = useState<number | null>(null)
-  const pctUsed = snapshot.current.contextWindow > 0 ? snapshot.current.total / snapshot.current.contextWindow : 0
+  const topTools = Object.entries(snapshot.toolTally).sort((a, b) => b[1] - a[1]).slice(0, 6)
+  const topProgs = Object.entries(snapshot.programTally).sort((a, b) => b[1] - a[1]).slice(0, 5)
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -40,30 +43,65 @@ export function ContextView({
             <span className="ac-card-title">{t(locale, 'stats.title')}</span>
             <span className="ac-card-sub">{snapshot.model ?? snapshot.kind}</span>
           </div>
-          <div className="ac-kpi-grid">
-            <div className="ac-stat">
-              <span className="ac-stat-lbl">{t(locale, 'stats.turns')}</span>
-              <span className="ac-stat-val">{snapshot.turns}</span>
-              <span className="ac-stat-sub">{t(locale, 'stats.steps')}: {snapshot.steps}</span>
+
+          <div className="ac-core-kpis">
+            <div className="ac-kv steps">
+              <b>{snapshot.steps}</b>
+              <span>{t(locale, 'stats.steps')}</span>
             </div>
-            <div className="ac-stat">
-              <span className="ac-stat-lbl">{t(locale, 'stats.toolCalls')}</span>
-              <span className="ac-stat-val">{snapshot.toolCalls}</span>
-              <span className="ac-stat-sub">{t(locale, 'stats.answers')}: {snapshot.answers}</span>
+            <div className="ac-kv turns">
+              <b>{snapshot.turns}</b>
+              <span>{t(locale, 'stats.turns')}</span>
             </div>
-            <div className="ac-stat">
-              <span className="ac-stat-lbl">{t(locale, 'stats.cost')}</span>
-              <span className="ac-stat-val">{formatCost(snapshot.costUsd, currency)}</span>
-              <span className="ac-stat-sub">{t(locale, 'stats.cacheHit')}: {fmtPct(snapshot.tokens.cacheHitRate)}</span>
+            <div className="ac-kv answers">
+              <b>{snapshot.answers}</b>
+              <span>{t(locale, 'stats.answers')}</span>
             </div>
-            <div className="ac-stat">
-              <span className="ac-stat-lbl">{t(locale, 'stats.dshCalls')}</span>
-              <span className="ac-stat-val">{snapshot.dshCallCount}</span>
-              <span className="ac-stat-sub">
-                <button className="ac-link-btn" onClick={onOpenFleet}>
-                  {t(locale, 'tab.fleet')} ({snapshot.fleet.nodes.length})
+            <div className="ac-kv dsh">
+              <b>{snapshot.dshCallCount}</b>
+              <span>DSH MCP</span>
+            </div>
+            <div className="ac-kv ac-kv-wide">
+              <b>{formatCost(snapshot.costUsd, currency)}</b>
+              <span>{t(locale, 'stats.cost')} · {fmtPct(snapshot.tokens.cacheHitRate)}</span>
+            </div>
+          </div>
+
+          <div className="ac-ledger">
+            <div>
+              <div className="ac-ledger-sec-head">
+                <span>{t(locale, 'stats.toolCalls')}</span>
+                <span>{snapshot.toolCalls}</span>
+              </div>
+              <div className="ac-ledger-chips">
+                {topTools.map(([name, count]) => (
+                  <span key={name} className="ac-ledger-chip">
+                    <span>{name}</span>
+                    <b>{count}</b>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="ac-ledger-sec-head">
+                <span>{t(locale, 'stats.commands')} & {t(locale, 'tab.fleet')}</span>
+                <button className="ac-link-btn" onClick={onOpenFleet} style={{ fontSize: 11 }}>
+                  {snapshot.fleet.nodes.length} agents
                 </button>
-              </span>
+              </div>
+              <div className="ac-ledger-chips">
+                {topProgs.map(([name, count]) => (
+                  <span key={name} className="ac-ledger-chip">
+                    <span>{name}</span>
+                    <b>{count}</b>
+                  </span>
+                ))}
+                <span className="ac-ledger-chip">
+                  <span>{t(locale, 'stats.compactions')}</span>
+                  <b>{snapshot.compactions}</b>
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -85,6 +123,7 @@ export function ContextView({
           toolsMs={snapshot.timing.toolsMs}
           otherMs={snapshot.timing.otherMs}
           avgTps={snapshot.timing.avgTps}
+          spans={snapshot.timing.spans}
         />
       </div>
 
@@ -92,7 +131,7 @@ export function ContextView({
         <div className="ac-card-hdr">
           <span className="ac-card-title">{t(locale, 'overview.title')}</span>
           <span className="ac-card-sub">
-            {fmtTokens(snapshot.current.total)} / {fmtTokens(snapshot.current.contextWindow)} ({fmtPct(pctUsed)})
+            {fmtTokens(snapshot.current.total)} / {fmtTokens(snapshot.current.contextWindow)}
           </span>
         </div>
         <StackedCompositionBar
@@ -117,6 +156,7 @@ export function ContextView({
         requests={snapshot.requests}
         pinnedStep={pinnedStep}
         onSelectStep={setPinnedStep}
+        onJumpTrajectory={onJumpTrajectory}
         defaultGranularity={defaultGranularity}
         defaultMode={defaultMode}
         defaultDurationCurve={defaultDurationCurve}
@@ -131,10 +171,11 @@ export function ContextView({
         pinnedStep={pinnedStep}
         onClearPin={() => setPinnedStep(null)}
         onInspectDsh={onInspectDsh}
+        onJumpTrajectory={onJumpTrajectory}
       />
 
       <div className="ac-grid-2">
-        <EventsCard locale={locale} events={snapshot.events} />
+        <EventsCard locale={locale} events={snapshot.events} onJumpTrajectory={onJumpTrajectory} />
         <FileActivityCard app={app} locale={locale} files={snapshot.files} />
       </div>
 
