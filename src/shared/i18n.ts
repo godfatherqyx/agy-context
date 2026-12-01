@@ -50,6 +50,7 @@ const ZH: Record<string, string> = {
   'stats.dshCalls': 'DSH MCP 调用',
   'stats.cost': '预估费用',
   'stats.cacheHit': '缓存命中',
+  'stats.todayUsage': '今日',
 
   'tokens.title': 'Token 统计',
   'tokens.total': '计费总计',
@@ -191,6 +192,7 @@ const ZH: Record<string, string> = {
   'insights.sortContext': '上下文最大',
   'insights.less': '少',
   'insights.more': '多',
+  'insights.totalPrefix': '累计',
 
   'settings.title': '偏好设置',
   'settings.locale': '界面语言',
@@ -254,6 +256,7 @@ const EN: Record<string, string> = {
   'stats.dshCalls': 'DSH MCP Calls',
   'stats.cost': 'Est. Cost',
   'stats.cacheHit': 'Cache Hit',
+  'stats.todayUsage': 'Today',
 
   'tokens.title': 'Token Stats',
   'tokens.total': 'Billed Total',
@@ -395,6 +398,7 @@ const EN: Record<string, string> = {
   'insights.sortContext': 'Context',
   'insights.less': 'Less',
   'insights.more': 'More',
+  'insights.totalPrefix': 'Total',
 
   'settings.title': 'Preferences',
   'settings.locale': 'Language',

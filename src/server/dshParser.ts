@@ -25,9 +25,12 @@ import type {
 } from '../shared/types.js'
 import {
   FileActivityTracker,
+  allocateStepRing,
   bumpTally,
+  ensureDayLedger,
   extractLineDelta,
   extractProgramsFromCommand,
+  finalizeDayLedgers,
   parseCommandExitFromText,
 } from './activityUtils.js'
 
@@ -371,6 +374,9 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
   const trajectory: TrajectoryStep[] = []
   const toolTally: Record<string, number> = {}
   const programTally: Record<string, number> = {}
+  const dailyMap = new Map<string, import('../shared/types.js').SessionDayLedger>()
+  const dailyTurns = new Map<string, Set<number>>()
+  const ensureDay = (ts: number) => ensureDayLedger(dailyMap, dailyTurns, ts > 0 ? ts : (updatedAt || fst.mtimeMs))
 
   const pendingCalls = new Map<string, { name: string; argsRaw: string; argsObj: Record<string, unknown>; start: number; step: number; turn: number }>()
   const cmdStartTimes = new Map<string, number>()
@@ -567,12 +573,13 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
       genAnswerTokens += aTok
       genCallTokens += cTok
 
-      totalCostUsd += computeStepCostUsd(
+      const stepCost = computeStepCostUsd(
         { uncached: uIn, cacheRead: uCacheRead, cacheWrite: uCacheWrite, output: uOut },
         model,
         provider,
         time,
       )
+      totalCostUsd += stepCost
 
       liveSurface.set(seq, {
         cat: 'assistant',
@@ -642,6 +649,25 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
       }
 
       const cats = snapshotCurrentCategories()
+      const dl = ensureDay(time)
+      dl.uncachedInputTokens += uIn
+      dl.cacheReadTokens += uCacheRead
+      dl.cacheWriteTokens += uCacheWrite
+      dl.outputTokens += uOut
+      dl.billedTokens += uIn + uCacheRead + uCacheWrite + uOut
+      dl.costUsd += stepCost
+      dl.requests++
+      dl.steps++
+      dl.modelMs += mDur
+      dailyTurns.get(dl.day)?.add(msgTurn || 1)
+      allocateStepRing(dl.byRing, cats, uIn + uCacheRead + uCacheWrite, uOut, {
+        reasoning: rTok,
+        answer: aTok,
+        call: cTok,
+        assistantReasoning: genReasoningTokens,
+        assistantAnswer: genAnswerTokens,
+        assistantCall: genCallTokens,
+      })
       const tot = Object.values(cats).reduce((a, b) => a + b, 0)
       const deltaCats = emptyCategoryMap()
       for (const k of Object.keys(cats) as Category[]) {
@@ -684,6 +710,9 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
         // ignore
       }
       bumpTally(toolTally, name)
+      const dlCall = ensureDay(time)
+      dlCall.toolCalls++
+      bumpTally(dlCall.toolTally, name)
       pendingCalls.set(callId, {
         name,
         argsRaw: rawArgs,
@@ -726,6 +755,7 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
       const dur = callInfo ? Math.max(0, time - callInfo.start) : 0
       toolsMs += dur
       stepToolMs += dur
+      ensureDay(callInfo?.start || time).toolsMs += dur
       if (callInfo && dur > 0) spans.push({ kind: 'tools', start: callInfo.start, end: time, label: toolName })
 
       const itemId = `dsh-tr-${callId}`
@@ -775,7 +805,11 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
         if (lname === 'bash' || lname === 'shell' || lname === 'run_command' || lname === 'exec') {
           const cmd = String(callInfo.argsObj.command ?? callInfo.argsObj.cmd ?? callInfo.argsRaw)
           const progs = extractProgramsFromCommand(cmd)
-          for (const pr of progs) bumpTally(programTally, pr)
+          const dlCmd = ensureDay(callInfo.start || time)
+          for (const pr of progs) {
+            bumpTally(programTally, pr)
+            bumpTally(dlCmd.programTally, pr)
+          }
           const exitParsed = parseCommandExitFromText(outText)
           commands.push({
             id: `dsh-cmd-${callId}`,
@@ -796,7 +830,9 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
       }
     } else if (type === 'step/end') {
       if (stepStartTime > 0 && time >= stepStartTime) {
-        wallMs += time - stepStartTime
+        const sDur = time - stepStartTime
+        wallMs += sDur
+        ensureDay(stepStartTime).wallMs += sDur
       }
       if (requests.length > 0 && stepToolMs > 0) {
         requests[requests.length - 1].durationMs += stepToolMs
@@ -952,6 +988,7 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
     toolTally,
     programTally,
     trajectory,
+    dailyLedger: finalizeDayLedgers(dailyMap, dailyTurns),
   }
 
   setCached(filePath, fst.size, fst.mtimeMs, detail)

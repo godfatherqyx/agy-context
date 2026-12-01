@@ -306,7 +306,10 @@ function DashboardApp() {
             range={range}
             sourceFilter={sourceFilter}
             selectedDay={selectedDay}
-            onChangeRange={setRange}
+            onChangeRange={r => {
+              setRange(r)
+              setSelectedDay(null)
+            }}
             onChangeSource={setSourceFilter}
             onSelectDay={setSelectedDay}
             onOpenSession={handleOpenSession}

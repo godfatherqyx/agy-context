@@ -331,6 +331,30 @@ export interface TrajectoryStep {
   dshToolCalls?: number
 }
 
+export interface SessionDayLedger {
+  day: string
+  uncachedInputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  outputTokens: number
+  billedTokens: number
+  costUsd: number
+  requests: number
+  steps: number
+  turns: number
+  toolCalls: number
+  dshCalls: number
+  wallMs: number
+  modelMs: number
+  toolsMs: number
+  otherMs: number
+  byRing: Record<RingCategory, number>
+  toolTally: Record<string, number>
+  programTally: Record<string, number>
+  skillTally: Record<string, number>
+  lastTime: number
+}
+
 export interface SessionSnapshot {
   id: string
   kind: SessionKind
@@ -376,6 +400,7 @@ export interface SessionSnapshot {
   }
   dshCalls: DshMcpCallRecord[]
   trajectory: TrajectoryStep[]
+  dailyLedger?: Record<string, SessionDayLedger>
 }
 
 export interface DshToolSchemaItem {
@@ -424,6 +449,7 @@ export interface DshSessionDetail {
     state?: string
   }
   trajectory: TrajectoryStep[]
+  dailyLedger?: Record<string, SessionDayLedger>
 }
 
 export interface OverviewSessionCard {
@@ -445,6 +471,8 @@ export interface OverviewSessionCard {
   categories: Record<Category, number>
   dshCallCount: number
   status: 'running' | 'idle' | 'error'
+  lifetimeBilledTokens?: number
+  lifetimeCostUsd?: number | null
 }
 
 export interface OverviewDayBucket {

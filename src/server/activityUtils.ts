@@ -1,4 +1,5 @@
-import type { CommandExecution, FileActivityEntry, FileOpLogEntry } from '../shared/types.js'
+import { dayKeyOf, emptyRingMap } from '../shared/categories.js'
+import type { Category, CommandExecution, FileActivityEntry, FileOpLogEntry, RingCategory, SessionDayLedger } from '../shared/types.js'
 
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'ico'])
 
@@ -170,4 +171,112 @@ export function parseCommandExitFromText(text: string): { exitCode: number | nul
     return { exitCode: 0, status: 'ok' }
   }
   return { exitCode: null, status: 'ok' }
+}
+
+export function ensureDayLedger(
+  map: Map<string, SessionDayLedger>,
+  turnsMap: Map<string, Set<number>>,
+  ts: number,
+): SessionDayLedger {
+  const safeTs = ts > 0 && Number.isFinite(ts) ? ts : Date.now()
+  const day = dayKeyOf(safeTs)
+  let entry = map.get(day)
+  if (!entry) {
+    entry = {
+      day,
+      uncachedInputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      outputTokens: 0,
+      billedTokens: 0,
+      costUsd: 0,
+      requests: 0,
+      steps: 0,
+      turns: 0,
+      toolCalls: 0,
+      dshCalls: 0,
+      wallMs: 0,
+      modelMs: 0,
+      toolsMs: 0,
+      otherMs: 0,
+      byRing: emptyRingMap(),
+      toolTally: {},
+      programTally: {},
+      skillTally: {},
+      lastTime: safeTs,
+    }
+    map.set(day, entry)
+    turnsMap.set(day, new Set())
+  } else if (safeTs > entry.lastTime) {
+    entry.lastTime = safeTs
+  }
+  return entry
+}
+
+export function finalizeDayLedgers(
+  map: Map<string, SessionDayLedger>,
+  turnsMap: Map<string, Set<number>>,
+): Record<string, SessionDayLedger> {
+  const out: Record<string, SessionDayLedger> = {}
+  for (const [day, entry] of map.entries()) {
+    entry.turns = turnsMap.get(day)?.size ?? 0
+    entry.wallMs = Math.max(entry.wallMs, entry.modelMs + entry.toolsMs)
+    entry.otherMs = Math.max(0, entry.wallMs - entry.modelMs - entry.toolsMs)
+    out[day] = entry
+  }
+  return out
+}
+
+export function allocateStepRing(
+  byRing: Record<RingCategory, number>,
+  cats: Record<Category, number>,
+  inputBilled: number,
+  outputBilled: number,
+  gen: {
+    reasoning: number
+    answer: number
+    call: number
+    assistantReasoning: number
+    assistantAnswer: number
+    assistantCall: number
+  },
+): void {
+  if (inputBilled > 0) {
+    const catSum =
+      cats.system + cats.tools + cats.user + cats.inject + cats.skill + cats.assistant + cats.tool
+    if (catSum <= 0) {
+      byRing.inject += inputBilled
+    } else {
+      const scale = inputBilled / catSum
+      byRing.system += Math.round(cats.system * scale)
+      byRing.tools += Math.round(cats.tools * scale)
+      byRing.user += Math.round(cats.user * scale)
+      byRing.inject += Math.round(cats.inject * scale)
+      byRing.skill += Math.round(cats.skill * scale)
+      byRing.toolCalls += Math.round(cats.tool * scale)
+
+      const aSum = gen.assistantReasoning + gen.assistantAnswer + gen.assistantCall
+      const aScaled = Math.round(cats.assistant * scale)
+      if (aScaled > 0) {
+        if (aSum <= 0) {
+          byRing.answers += aScaled
+        } else {
+          byRing.thinking += Math.round((aScaled * gen.assistantReasoning) / aSum)
+          byRing.answers += Math.round((aScaled * gen.assistantAnswer) / aSum)
+          byRing.toolCalls += Math.round((aScaled * gen.assistantCall) / aSum)
+        }
+      }
+    }
+  }
+
+  if (outputBilled > 0) {
+    const gSum = gen.reasoning + gen.answer + gen.call
+    if (gSum <= 0) {
+      byRing.answers += outputBilled
+    } else {
+      byRing.thinking += Math.round((outputBilled * gen.reasoning) / gSum)
+      byRing.answers += Math.round((outputBilled * gen.answer) / gSum)
+      byRing.toolCalls += Math.round((outputBilled * gen.call) / gSum)
+    }
+  }
 }

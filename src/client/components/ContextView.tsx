@@ -1,6 +1,6 @@
 import type { App } from '@modelcontextprotocol/ext-apps'
 import { useState } from 'react'
-import { fmtPct, fmtTokens } from '../../shared/categories.js'
+import { dayKeyOf, fmtPct, fmtTokens } from '../../shared/categories.js'
 import { t } from '../../shared/i18n.js'
 import { formatCost } from '../../shared/pricing.js'
 import type { CostCurrency, Locale, SessionSnapshot, TimelineGranularity, TimelineMode } from '../../shared/types.js'
@@ -63,7 +63,25 @@ export function ContextView({
             </div>
             <div className="ac-kv ac-kv-wide">
               <b>{formatCost(snapshot.costUsd, currency)}</b>
-              <span>{t(locale, 'stats.cost')} · {fmtPct(snapshot.tokens.cacheHitRate)}</span>
+              <span>
+                {t(locale, 'stats.cost')} · {fmtPct(snapshot.tokens.cacheHitRate)}
+                {(() => {
+                  const todayLedger = snapshot.dailyLedger?.[dayKeyOf(Date.now())]
+                  if (
+                    todayLedger &&
+                    todayLedger.billedTokens > 0 &&
+                    todayLedger.billedTokens < snapshot.tokens.totalBilledTokens
+                  ) {
+                    return (
+                      <>
+                        {' '}
+                        · {t(locale, 'stats.todayUsage')} {fmtTokens(todayLedger.billedTokens)} ({formatCost(todayLedger.costUsd, currency)})
+                      </>
+                    )
+                  }
+                  return null
+                })()}
+              </span>
             </div>
           </div>
 

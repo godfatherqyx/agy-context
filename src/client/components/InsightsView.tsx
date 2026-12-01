@@ -374,7 +374,14 @@ export function InsightsView({
                   })}
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--fg-1)' }}>
-                  <span>{fmtTokens(s.billedTokens)} tok · {formatCost(s.costUsd, currency)}</span>
+                  <span>
+                    {fmtTokens(s.billedTokens)} tok · {formatCost(s.costUsd, currency)}
+                    {s.lifetimeBilledTokens !== undefined && s.lifetimeBilledTokens > s.billedTokens && (
+                      <span style={{ color: 'var(--fg-2)', marginLeft: 4 }}>
+                        ({t(locale, 'insights.totalPrefix')} {fmtTokens(s.lifetimeBilledTokens)})
+                      </span>
+                    )}
+                  </span>
                   <span>
                     {s.turns}T/{s.steps}S{s.dshCallCount > 0 ? ` · ${s.dshCallCount} DSH` : ''}
                   </span>

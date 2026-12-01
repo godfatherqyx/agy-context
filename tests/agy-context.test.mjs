@@ -432,3 +432,162 @@ test('Hook script handles SessionStart, PreToolUse, PostToolUse, Stop and tracks
     rmSync(tmpData, { recursive: true, force: true })
   }
 })
+
+test('Multi-day sessions attribute only today usage to today range and historical usage to prior days', () => {
+  const base = mkdtempSync(join(tmpdir(), 'agy-multiday-test-'))
+  const dshHome = join(base, 'dsh-home')
+  const agyHome = join(base, 'agy-home')
+  const pluginData = join(base, 'plugin-data')
+  mkdirSync(pluginData, { recursive: true })
+
+  const now = Date.now()
+  const todayNoon = new Date(now)
+  todayNoon.setHours(12, 0, 0, 0)
+  const yesterdayNoon = new Date(todayNoon.getTime() - 86_400_000)
+
+  const fmtLocalDay = d => {
+    const y = d.getFullYear()
+    const m = String(d.getMonth() + 1).padStart(2, '0')
+    const dd = String(d.getDate()).padStart(2, '0')
+    return `${y}-${m}-${dd}`
+  }
+  const todayKey = fmtLocalDay(todayNoon)
+  const yesterdayKey = fmtLocalDay(yesterdayNoon)
+
+  try {
+    // Multi-day Antigravity session: 57,500 tokens yesterday, 2,600 tokens today (total 60,100)
+    const convId = 'conv-multiday-01'
+    const logsDir = join(agyHome, 'brain', convId, '.system_generated', 'logs')
+    mkdirSync(logsDir, { recursive: true })
+    const yTs = yesterdayNoon.toISOString()
+    const tTs = todayNoon.toISOString()
+
+    const agyRows = [
+      {
+        step_index: 0,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: yTs,
+        content: '<USER_REQUEST>\nYesterday work\n</USER_REQUEST>',
+      },
+      {
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: yTs,
+        model: 'gemini-2.5-pro',
+        input_tokens: 10000,
+        cache_read_tokens: 40000,
+        output_tokens: 2000,
+        content: 'Yesterday response',
+      },
+      {
+        step_index: 2,
+        source: 'SYSTEM',
+        type: 'CHECKPOINT',
+        status: 'DONE',
+        created_at: yTs,
+        input_tokens: 1000,
+        cache_read_tokens: 4000,
+        output_tokens: 500,
+        content: 'Checkpoint summary',
+      },
+      {
+        step_index: 3,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: tTs,
+        content: '<USER_REQUEST>\nToday follow-up\n</USER_REQUEST>',
+      },
+      {
+        step_index: 4,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: tTs,
+        model: 'gemini-2.5-pro',
+        input_tokens: 500,
+        cache_read_tokens: 2000,
+        output_tokens: 100,
+        content: 'Today response',
+      },
+    ]
+    const agyJsonl = agyRows.map(r => JSON.stringify(r)).join('\n') + '\n'
+    writeFileSync(join(logsDir, 'transcript.jsonl'), agyJsonl, 'utf8')
+    writeFileSync(join(logsDir, 'transcript_full.jsonl'), agyJsonl, 'utf8')
+
+    // Multi-day DSH V4 session: 15,000 tokens yesterday, 1,200 tokens today (total 16,200)
+    const dshSid = 'dsh-multiday-01'
+    const dshDir = join(dshHome, 'sessions', '--tmp-workspace--', dshSid)
+    mkdirSync(dshDir, { recursive: true })
+    const yMs = yesterdayNoon.getTime()
+    const tMs = todayNoon.getTime()
+    const dshEvents = [
+      { type: 'session', version: 4, id: dshSid, createdAt: yMs, cwd: '/tmp/workspace' },
+      { type: 'request/header', seq: 2, time: yMs + 10, data: { header: { config: { provider: 'deepseek', model: 'deepseek-v4' }, tools: [] } } },
+      { type: 'turn/start', seq: 3, time: yMs + 20, data: { turn: 1 } },
+      {
+        type: 'assistant/message',
+        seq: 4,
+        time: yMs + 500,
+        data: {
+          turn: 1,
+          step: 1,
+          usage: { inputTokens: 2000, cacheReadTokens: 12000, cacheWriteTokens: 0, outputTokens: 1000 },
+          message: { role: 'assistant', content: [{ type: 'text', text: 'Yesterday DSH reply' }] },
+        },
+      },
+      { type: 'turn/start', seq: 5, time: tMs, data: { turn: 2 } },
+      {
+        type: 'assistant/message',
+        seq: 6,
+        time: tMs + 400,
+        data: {
+          turn: 2,
+          step: 2,
+          usage: { inputTokens: 200, cacheReadTokens: 900, cacheWriteTokens: 0, outputTokens: 100 },
+          message: { role: 'assistant', content: [{ type: 'text', text: 'Today DSH reply' }] },
+        },
+      },
+    ]
+    const dshBuf = zstdCompressSync(Buffer.from(dshEvents.map(e => JSON.stringify(e)).join('\n') + '\n', 'utf8'))
+    writeFileSync(join(dshDir, 'session.v4.jsonl.zstd'), dshBuf)
+
+    const res = rpcCall(
+      [],
+      [
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'agy_ctx_overview', arguments: { range: 'today' } } },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'agy_ctx_overview', arguments: { range: 'today', day: yesterdayKey } } },
+        { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'agy_ctx_overview', arguments: { range: 'all' } } },
+      ],
+      { DSH_HOME: dshHome, AGY_HOME: agyHome, PLUGIN_DATA: pluginData },
+    )
+
+    const todayOv = res[0].result.structuredContent
+    assert.equal(todayOv.kpis.billedTokens, 3800, 'today KPI should only sum today requests (2600 + 1200)')
+    const todayAgy = todayOv.sessions.find(s => s.id === convId)
+    const todayDsh = todayOv.sessions.find(s => s.id === dshSid)
+    assert.equal(todayAgy.billedTokens, 2600)
+    assert.equal(todayAgy.lifetimeBilledTokens, 60100)
+    assert.equal(todayDsh.billedTokens, 1200)
+    assert.equal(todayDsh.lifetimeBilledTokens, 16200)
+
+    const bucketToday = todayOv.daily7d.find(b => b.day === todayKey)
+    const bucketYesterday = todayOv.daily7d.find(b => b.day === yesterdayKey)
+    assert.equal(bucketToday.tokens, 3800)
+    assert.equal(bucketYesterday.tokens, 72500)
+
+    const yOv = res[1].result.structuredContent
+    assert.equal(yOv.kpis.billedTokens, 72500)
+    assert.equal(yOv.sessions.find(s => s.id === convId).billedTokens, 57500)
+    assert.equal(yOv.sessions.find(s => s.id === dshSid).billedTokens, 15000)
+
+    const allOv = res[2].result.structuredContent
+    assert.equal(allOv.kpis.billedTokens, 76300)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})

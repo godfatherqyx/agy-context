@@ -4,21 +4,18 @@ import type {
   OverviewResponse,
   OverviewSessionCard,
   OverviewTallyItem,
+  SessionDayLedger,
   SessionSnapshot,
 } from '../shared/types.js'
 import { agySnapshotToOverviewCard, getAgyRootDir, parseAgyTranscript, scanAgySessions } from './agyParser.js'
 import { readLiveIndex } from './dshLinker.js'
 import { dshDetailToOverviewCard, getDshHome, parseDshSession, scanDshSessions } from './dshParser.js'
 
-function rangeStartMs(range: OverviewResponse['range'], nowMs: number): number {
-  if (range === 'all') return 0
-  if (range === 'today') {
-    const d = new Date(nowMs)
-    d.setHours(0, 0, 0, 0)
-    return d.getTime()
-  }
-  const days = range === '7d' ? 7 : 30
-  return nowMs - days * 86_400_000
+function minDayKeyForRange(range: OverviewResponse['range'], nowMs: number): string | null {
+  if (range === 'all') return null
+  if (range === 'today') return dayKeyOf(nowMs)
+  const daysBack = range === '7d' ? 6 : 29
+  return dayKeyOf(nowMs - daysBack * 86_400_000)
 }
 
 function addTally(
@@ -54,6 +51,45 @@ function tallyMapToArray(
     .slice(0, limit)
 }
 
+function fallbackDayEntry(
+  updatedAt: number,
+  tokens: SessionSnapshot['tokens'],
+  costUsd: number | null,
+  requests: number,
+  steps: number,
+  turns: number,
+  toolCalls: number,
+  dshCalls: number,
+  timing: SessionSnapshot['timing'],
+  toolTally: Record<string, number>,
+  programTally: Record<string, number>,
+  skillTally: Record<string, number>,
+): SessionDayLedger {
+  return {
+    day: dayKeyOf(updatedAt),
+    uncachedInputTokens: tokens.uncachedInputTokens,
+    cacheReadTokens: tokens.cacheReadTokens,
+    cacheWriteTokens: tokens.cacheWriteTokens,
+    outputTokens: tokens.outputTokens,
+    billedTokens: tokens.totalBilledTokens,
+    costUsd: costUsd ?? 0,
+    requests,
+    steps,
+    turns,
+    toolCalls,
+    dshCalls,
+    wallMs: timing.wallMs,
+    modelMs: timing.modelMs,
+    toolsMs: timing.toolsMs,
+    otherMs: timing.otherMs,
+    byRing: { ...tokens.byRing },
+    toolTally,
+    programTally,
+    skillTally,
+    lastTime: updatedAt,
+  }
+}
+
 export function buildOverview(opts?: {
   range?: OverviewResponse['range']
   sourceFilter?: OverviewResponse['sourceFilter']
@@ -64,7 +100,11 @@ export function buildOverview(opts?: {
   const now = Date.now()
   const range = opts?.range ?? '30d'
   const sourceFilter = opts?.sourceFilter ?? 'all'
-  const cutoff = rangeStartMs(range, now)
+  const minDayKey = minDayKeyForRange(range, now)
+  const isDayInScope = (day: string): boolean => {
+    if (opts?.day) return day === opts.day
+    return !minDayKey || day >= minDayKey
+  }
 
   const agyRoot = opts?.agyRoot ?? getAgyRootDir()
   const dshHome = opts?.dshHome ?? getDshHome()
@@ -85,7 +125,6 @@ export function buildOverview(opts?: {
     if (d) dshDetails.push(d)
   }
 
-  // Build 56-day heatmap & 7-day bar buckets from all sessions
   const dayBuckets = new Map<string, { tokens: number; costUsd: number; sessions: Set<string>; requests: number }>()
   const ensureDay = (k: string) => {
     let b = dayBuckets.get(k)
@@ -117,73 +156,158 @@ export function buildOverview(opts?: {
   let agyCount = 0
   let dshCount = 0
 
-  if (sourceFilter !== 'dsh') {
-    for (const s of agySnapshots) {
-      const dk = dayKeyOf(s.updatedAt)
-      const db = ensureDay(dk)
-      db.tokens += s.tokens.totalBilledTokens
-      db.costUsd += s.costUsd ?? 0
-      db.sessions.add(s.id)
-      db.requests += s.requests.length
+  const foldSession = (
+    id: string,
+    kind: 'antigravity' | 'dsh',
+    workspace: string,
+    lifetimeBilled: number,
+    lifetimeCostUsd: number | null,
+    baseCard: OverviewSessionCard,
+    entries: SessionDayLedger[],
+  ) => {
+    for (const dl of entries) {
+      const db = ensureDay(dl.day)
+      db.tokens += dl.billedTokens
+      db.costUsd += dl.costUsd
+      db.sessions.add(id)
+      db.requests += dl.requests
+    }
 
-      if (s.updatedAt < cutoff) continue
-      if (opts?.day && dk !== opts.day) continue
+    const scoped = entries.filter(dl => isDayInScope(dl.day))
+    if (scoped.length === 0) return
 
-      agyCount++
-      allCards.push(agySnapshotToOverviewCard(s))
-      totalBilled += s.tokens.totalBilledTokens
-      totalCacheRead += s.tokens.cacheReadTokens
-      totalInput += s.tokens.uncachedInputTokens + s.tokens.cacheReadTokens
-      totalCostUsd += s.costUsd ?? 0
-      totalTurns += s.turns
-      totalToolCalls += s.toolCalls
-      totalWallMs += s.timing.wallMs
-      totalModelMs += s.timing.modelMs
-      totalToolsMs += s.timing.toolsMs
-      totalOtherMs += s.timing.otherMs
-      totalDshMcpRuns += s.dshCallCount
+    let sBilled = 0
+    let sCacheRead = 0
+    let sInput = 0
+    let sCostUsd = 0
+    let sTurns = 0
+    let sSteps = 0
+    let sToolCalls = 0
+    let sDshCalls = 0
+    let sWallMs = 0
+    let sModelMs = 0
+    let sToolsMs = 0
+    let sOtherMs = 0
+    let sLastTime = 0
+
+    for (const dl of scoped) {
+      sBilled += dl.billedTokens
+      sCacheRead += dl.cacheReadTokens
+      sInput += dl.uncachedInputTokens + dl.cacheReadTokens + dl.cacheWriteTokens
+      sCostUsd += dl.costUsd
+      sTurns += dl.turns
+      sSteps += dl.steps
+      sToolCalls += dl.toolCalls
+      sDshCalls += dl.dshCalls
+      sWallMs += dl.wallMs
+      sModelMs += dl.modelMs
+      sToolsMs += dl.toolsMs
+      sOtherMs += dl.otherMs
+      if (dl.lastTime > sLastTime) sLastTime = dl.lastTime
 
       for (const rk of Object.keys(tokenByRing) as (keyof typeof tokenByRing)[]) {
-        tokenByRing[rk] += s.tokens.byRing[rk] ?? 0
+        tokenByRing[rk] += dl.byRing[rk] ?? 0
       }
-      for (const [k, v] of Object.entries(s.skillTally)) addTally(skillMap, k, v, s.updatedAt, s.id)
-      for (const [k, v] of Object.entries(s.toolTally)) addTally(toolMap, k, v, s.updatedAt, s.id)
-      for (const [k, v] of Object.entries(s.programTally)) addTally(cmdMap, k, v, s.updatedAt, s.id)
-      addTally(wsMap, s.workspace || 'Antigravity', 1, s.updatedAt, s.id)
+      for (const [k, v] of Object.entries(dl.skillTally)) addTally(skillMap, k, v, dl.lastTime, id)
+      for (const [k, v] of Object.entries(dl.toolTally)) addTally(toolMap, k, v, dl.lastTime, id)
+      for (const [k, v] of Object.entries(dl.programTally)) addTally(cmdMap, k, v, dl.lastTime, id)
+    }
+
+    if (kind === 'antigravity') agyCount++
+    else dshCount++
+
+    totalBilled += sBilled
+    totalCacheRead += sCacheRead
+    totalInput += sInput
+    totalCostUsd += sCostUsd
+    totalTurns += sTurns
+    totalToolCalls += sToolCalls
+    totalWallMs += sWallMs
+    totalModelMs += sModelMs
+    totalToolsMs += sToolsMs
+    totalOtherMs += sOtherMs
+    totalDshMcpRuns += sDshCalls
+    addTally(wsMap, workspace, 1, sLastTime || baseCard.updatedAt, id)
+
+    allCards.push({
+      ...baseCard,
+      updatedAt: sLastTime || baseCard.updatedAt,
+      turns: sTurns || 1,
+      steps: sSteps,
+      billedTokens: sBilled,
+      cacheHitRate: sInput > 0 ? sCacheRead / sInput : 0,
+      costUsd: sBilled > 0 ? sCostUsd : null,
+      dshCallCount: sDshCalls,
+      lifetimeBilledTokens: lifetimeBilled,
+      lifetimeCostUsd,
+    })
+  }
+
+  if (sourceFilter !== 'dsh') {
+    for (const s of agySnapshots) {
+      const ledgerValues = Object.values(s.dailyLedger ?? {})
+      const entries =
+        ledgerValues.length > 0
+          ? ledgerValues
+          : [
+              fallbackDayEntry(
+                s.updatedAt,
+                s.tokens,
+                s.costUsd,
+                s.requests.length,
+                s.steps,
+                s.turns,
+                s.toolCalls,
+                s.dshCallCount,
+                s.timing,
+                s.toolTally,
+                s.programTally,
+                s.skillTally,
+              ),
+            ]
+      foldSession(
+        s.id,
+        'antigravity',
+        s.workspace || 'Antigravity',
+        s.tokens.totalBilledTokens,
+        s.costUsd,
+        agySnapshotToOverviewCard(s),
+        entries,
+      )
     }
   }
 
   if (sourceFilter !== 'antigravity') {
     for (const d of dshDetails) {
-      const dk = dayKeyOf(d.updatedAt)
-      const db = ensureDay(dk)
-      db.tokens += d.tokens.totalBilledTokens
-      db.costUsd += d.costUsd ?? 0
-      db.sessions.add(d.id)
-      db.requests += d.requests.length
-
-      if (d.updatedAt < cutoff) continue
-      if (opts?.day && dk !== opts.day) continue
-
-      dshCount++
-      allCards.push(dshDetailToOverviewCard(d))
-      totalBilled += d.tokens.totalBilledTokens
-      totalCacheRead += d.tokens.cacheReadTokens
-      totalInput += d.tokens.uncachedInputTokens + d.tokens.cacheReadTokens + d.tokens.cacheWriteTokens
-      totalCostUsd += d.costUsd ?? 0
-      totalTurns += d.turns
-      totalToolCalls += d.toolCalls
-      totalWallMs += d.timing.wallMs
-      totalModelMs += d.timing.modelMs
-      totalToolsMs += d.timing.toolsMs
-      totalOtherMs += d.timing.otherMs
-
-      for (const rk of Object.keys(tokenByRing) as (keyof typeof tokenByRing)[]) {
-        tokenByRing[rk] += d.tokens.byRing[rk] ?? 0
-      }
-      for (const [k, v] of Object.entries(d.toolTally)) addTally(toolMap, k, v, d.updatedAt, d.id)
-      for (const [k, v] of Object.entries(d.programTally)) addTally(cmdMap, k, v, d.updatedAt, d.id)
-      addTally(wsMap, d.cwd || 'DSH', 1, d.updatedAt, d.id)
+      const ledgerValues = Object.values(d.dailyLedger ?? {})
+      const entries =
+        ledgerValues.length > 0
+          ? ledgerValues
+          : [
+              fallbackDayEntry(
+                d.updatedAt,
+                d.tokens,
+                d.costUsd,
+                d.requests.length,
+                d.steps,
+                d.turns,
+                d.toolCalls,
+                0,
+                d.timing,
+                d.toolTally,
+                d.programTally,
+                {},
+              ),
+            ]
+      foldSession(
+        d.id,
+        'dsh',
+        d.cwd || 'DSH',
+        d.tokens.totalBilledTokens,
+        d.costUsd,
+        dshDetailToOverviewCard(d),
+        entries,
+      )
     }
   }
 

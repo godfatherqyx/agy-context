@@ -27,9 +27,12 @@ import type {
 } from '../shared/types.js'
 import {
   FileActivityTracker,
+  allocateStepRing,
   bumpTally,
+  ensureDayLedger,
   extractLineDelta,
   extractProgramsFromCommand,
+  finalizeDayLedgers,
   parseCommandExitFromText,
 } from './activityUtils.js'
 import {
@@ -240,6 +243,9 @@ export function parseAgyTranscript(
   const programTally: Record<string, number> = {}
   const skillTally: Record<string, number> = {}
   const rawDshCalls: DshMcpCallRecord[] = []
+  const dailyMap = new Map<string, import('../shared/types.js').SessionDayLedger>()
+  const dailyTurns = new Map<string, Set<number>>()
+  const ensureDay = (ts: number) => ensureDayLedger(dailyMap, dailyTurns, ts > 0 ? ts : (updatedAt || entry.mtimeMs))
 
   const fleetNodes: FleetNode[] = []
   const fleetEdges: FleetEdge[] = []
@@ -277,6 +283,7 @@ export function parseAgyTranscript(
         const segs = p.split('/')
         const skillName = segs.length >= 2 ? segs[segs.length - 2] : p
         bumpTally(skillTally, skillName)
+        bumpTally(ensureDay(genTime).skillTally, skillName)
         const tok = estimateTokensFromText(bodyText)
         activeCats.skill += tok
         events.push({
@@ -354,7 +361,11 @@ export function parseAgyTranscript(
     } else if (name === 'run_command') {
       const cmd = String(args.CommandLine ?? '')
       const progs = extractProgramsFromCommand(cmd)
-      for (const pr of progs) bumpTally(programTally, pr)
+      const dl = ensureDay(genTime)
+      for (const pr of progs) {
+        bumpTally(programTally, pr)
+        bumpTally(dl.programTally, pr)
+      }
       const parsed = parseCommandExitFromText(bodyText)
       commands.push({
         id: `agy-cmd-${genStepIdx}`,
@@ -376,7 +387,11 @@ export function parseAgyTranscript(
           if (!c || typeof c !== 'object') continue
           const cmd = String((c as Record<string, unknown>).command ?? '')
           const progs = extractProgramsFromCommand(cmd)
-          for (const pr of progs) bumpTally(programTally, pr)
+          const dl = ensureDay(genTime)
+          for (const pr of progs) {
+            bumpTally(programTally, pr)
+            bumpTally(dl.programTally, pr)
+          }
           const parsed = parseCommandExitFromText(bodyText)
           commands.push({
             id: `agy-cmd-${genStepIdx}-${commands.length}`,
@@ -548,6 +563,9 @@ export function parseAgyTranscript(
       turn++
       humanInputs++
       pendingQueue = []
+      const dl = ensureDay(time)
+      dl.steps++
+      dailyTurns.get(dl.day)?.add(turn)
       const userText = stripUserRequestTags(content)
       if (!title && userText) title = userText.replace(/\s+/g, ' ').slice(0, 72)
       lastUserSummary = userText.slice(0, 140)
@@ -578,6 +596,7 @@ export function parseAgyTranscript(
         browserItemId: itemId,
       })
     } else if (type === 'SYSTEM_MESSAGE') {
+      ensureDay(time).steps++
       const tok = estimateTokensFromText(content)
       activeCats.inject += tok
       lastIncomingNotes.push('system inject')
@@ -620,17 +639,35 @@ export function parseAgyTranscript(
       const inTok = Number(row.input_tokens ?? 0) || 0
       const cacheTok = Number(row.cache_read_tokens ?? 0) || 0
       const outTok = Number(row.output_tokens ?? 0) || 0
-      uncachedInputTokens += inTok
-      cacheReadTokens += cacheTok
-      outputTokens += outTok
-      totalCostUsd += computeStepCostUsd(
+      const stepCost = computeStepCostUsd(
         { uncached: inTok, cacheRead: cacheTok, cacheWrite: 0, output: outTok },
         model,
         undefined,
         time,
       )
-      const beforeTotal = Object.values(activeCats).reduce((a, b) => a + b, 0)
+      uncachedInputTokens += inTok
+      cacheReadTokens += cacheTok
+      outputTokens += outTok
+      totalCostUsd += stepCost
       const summaryTok = estimateTokensFromText(content)
+      const dl = ensureDay(time)
+      dl.uncachedInputTokens += inTok
+      dl.cacheReadTokens += cacheTok
+      dl.outputTokens += outTok
+      dl.billedTokens += inTok + cacheTok + outTok
+      dl.costUsd += stepCost
+      dl.requests++
+      dl.steps++
+      dailyTurns.get(dl.day)?.add(turn || 1)
+      allocateStepRing(dl.byRing, activeCats, inTok + cacheTok, outTok, {
+        reasoning: 0,
+        answer: summaryTok,
+        call: 0,
+        assistantReasoning: genReasoningTokens,
+        assistantAnswer: genAnswerTokens,
+        assistantCall: genCallTokens,
+      })
+      const beforeTotal = Object.values(activeCats).reduce((a, b) => a + b, 0)
       const reclaimed = Math.max(0, beforeTotal - (baselineSystemTokens + baselineToolsTokens + summaryTok))
       activeCats = {
         system: baselineSystemTokens,
@@ -678,6 +715,7 @@ export function parseAgyTranscript(
         browserItemId: itemId,
       })
     } else if (type === 'ERROR_MESSAGE') {
+      ensureDay(time).steps++
       const errText = String(row.error ?? content ?? 'Error')
       events.push({
         id: `agy-err-${stepIdx}`,
@@ -720,15 +758,16 @@ export function parseAgyTranscript(
       const promptActual = inTok + cacheTok
       if (promptActual > 0) latestActualContext = promptActual
 
-      uncachedInputTokens += inTok
-      cacheReadTokens += cacheTok
-      outputTokens += outTok
-      totalCostUsd += computeStepCostUsd(
+      const stepCost = computeStepCostUsd(
         { uncached: inTok, cacheRead: cacheTok, cacheWrite: 0, output: outTok },
         model,
         undefined,
         time,
       )
+      uncachedInputTokens += inTok
+      cacheReadTokens += cacheTok
+      outputTokens += outTok
+      totalCostUsd += stepCost
 
       const thinking = typeof row.thinking === 'string' ? row.thinking : ''
       const tcs = Array.isArray(row.tool_calls) ? row.tool_calls : []
@@ -803,6 +842,28 @@ export function parseAgyTranscript(
       wallMs += mDur
       spans.push({ kind: 'model', start: time - mDur, end: time })
       prevPlannerTime = time
+
+      const dlPlanner = ensureDay(time)
+      dlPlanner.uncachedInputTokens += inTok
+      dlPlanner.cacheReadTokens += cacheTok
+      dlPlanner.outputTokens += outTok
+      dlPlanner.billedTokens += inTok + cacheTok + outTok
+      dlPlanner.costUsd += stepCost
+      dlPlanner.requests++
+      dlPlanner.steps++
+      dlPlanner.toolCalls += tcs.length
+      dlPlanner.modelMs += mDur
+      dlPlanner.wallMs += mDur
+      dailyTurns.get(dlPlanner.day)?.add(turn || 1)
+      for (const tn of tcNames) bumpTally(dlPlanner.toolTally, tn)
+      allocateStepRing(dlPlanner.byRing, activeCats, inTok + cacheTok, outTok, {
+        reasoning: rTok,
+        answer: aTok,
+        call: cTok,
+        assistantReasoning: genReasoningTokens,
+        assistantAnswer: genAnswerTokens,
+        assistantCall: genCallTokens,
+      })
 
       if (thinking) {
         trajectory.push({
@@ -879,6 +940,10 @@ export function parseAgyTranscript(
       const dur = Math.max(0, genEnd - genStart)
       toolsMs += dur
       wallMs += dur
+      const dlGen = ensureDay(genEnd || time)
+      dlGen.steps++
+      dlGen.toolsMs += dur
+      dlGen.wallMs += dur
       if (dur > 0) spans.push({ kind: 'tools', start: genStart, end: genEnd })
       if (requests.length > 0 && dur > 0) {
         requests[requests.length - 1].durationMs += dur
@@ -977,6 +1042,9 @@ export function parseAgyTranscript(
   }
 
   const enrichedDshCalls = enrichDshCalls(rawDshCalls, entry.conversationId, liveIndex, dshHome)
+  for (const dc of enrichedDshCalls) {
+    ensureDay(dc.startedAt || updatedAt).dshCalls++
+  }
 
   for (const tr of trajectory) {
     if (tr.kind !== 'dsh') continue
@@ -1199,6 +1267,7 @@ export function parseAgyTranscript(
     },
     dshCalls: enrichedDshCalls,
     trajectory,
+    dailyLedger: finalizeDayLedgers(dailyMap, dailyTurns),
   }
 
   if (agyCache.size >= MAX_AGY_CACHE) {
