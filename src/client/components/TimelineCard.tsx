@@ -1,7 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { CAT_COLOR, CATEGORIES, fmtDuration, fmtTokens } from '../../shared/categories.js'
 import { t } from '../../shared/i18n.js'
-import type { Category, Locale, RequestPoint, TimelineGranularity, TimelineMode } from '../../shared/types.js'
+import type {
+  Category,
+  Locale,
+  RequestPoint,
+  TimelineGranularity,
+  TimelineMetric,
+  TimelineMode,
+} from '../../shared/types.js'
 
 interface TimelineBarPoint {
   key: number
@@ -61,6 +68,29 @@ function aggregateByTurn(requests: RequestPoint[]): TimelineBarPoint[] {
   return out
 }
 
+function barMetricValue(b: TimelineBarPoint, metric: TimelineMetric): number | null {
+  if (metric === 'none') return null
+  if (metric === 'duration') return b.durationMs
+  if (metric === 'throughput') {
+    if (!b.actualOutput || b.durationMs <= 0) return null
+    const tps = b.actualOutput / (b.durationMs / 1000)
+    // Drop implausible stream-buffered spikes (>1000 tok/s) per dsh-context v0.89
+    return Number.isFinite(tps) && tps <= 1000 ? tps : null
+  }
+  if (metric === 'cache') {
+    if (!b.actualInput || b.actualInput <= 0 || b.actualCache === undefined) return null
+    return Math.max(0, Math.min(100, (b.actualCache / b.actualInput) * 100))
+  }
+  return null
+}
+
+function formatMetricTick(val: number, metric: TimelineMetric): string {
+  if (metric === 'duration') return fmtDuration(val)
+  if (metric === 'throughput') return `${Math.round(val)}/s`
+  if (metric === 'cache') return `${Math.round(val)}%`
+  return ''
+}
+
 export function TimelineCard({
   locale,
   requests,
@@ -69,6 +99,7 @@ export function TimelineCard({
   onJumpTrajectory,
   defaultGranularity = 'step',
   defaultMode = 'total',
+  defaultMetric,
   defaultDurationCurve = true,
 }: {
   locale: Locale
@@ -78,14 +109,17 @@ export function TimelineCard({
   onJumpTrajectory?: (step: number) => void
   defaultGranularity?: TimelineGranularity
   defaultMode?: TimelineMode
+  defaultMetric?: TimelineMetric
   defaultDurationCurve?: boolean
 }) {
   const [granularity, setGranularity] = useState<TimelineGranularity>(defaultGranularity)
   const [mode, setMode] = useState<TimelineMode>(defaultMode)
   const [overview, setOverview] = useState(false)
-  const [showDuration, setShowDuration] = useState(defaultDurationCurve)
+  const [overviewZoom, setOverviewZoom] = useState(1)
+  const [metric, setMetric] = useState<TimelineMetric>(defaultMetric ?? (defaultDurationCurve ? 'duration' : 'none'))
   const [hoveredKey, setHoveredKey] = useState<number | null>(null)
   const [hoveredTurn, setHoveredTurn] = useState<number | null>(null)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
 
   const bars: TimelineBarPoint[] = useMemo(() => {
     if (granularity === 'turn') return aggregateByTurn(requests)
@@ -144,7 +178,47 @@ export function TimelineCard({
     return m
   }, [bars, mode])
 
-  const maxDur = useMemo(() => Math.max(1, ...bars.map(b => b.durationMs)), [bars])
+  const metricCeiling = useMemo(() => {
+    if (metric === 'none') return 1
+    if (metric === 'cache') return 100
+    let m = 0
+    for (const b of bars) {
+      const v = barMetricValue(b, metric)
+      if (v !== null && v > m) m = v
+    }
+    return Math.max(1, m)
+  }, [bars, metric])
+
+  // Mouse wheel horizontal pan (bar chart) and wheel zoom (overview) matching dsh-context v0.88
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) return
+      if (overview) {
+        if (e.shiftKey) {
+          if (el.scrollWidth > el.clientWidth) {
+            e.preventDefault()
+            el.scrollLeft += e.deltaY
+          }
+          return
+        }
+        if (Math.abs(e.deltaY) > 0) {
+          e.preventDefault()
+          const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18
+          setOverviewZoom(prev => {
+            const next = Math.max(1, Math.min(16, Math.round(prev * factor * 100) / 100))
+            return next < 1.05 ? 1 : next
+          })
+        }
+      } else if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && el.scrollWidth > el.clientWidth) {
+        e.preventDefault()
+        el.scrollLeft += e.deltaY
+      }
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [overview])
 
   const chartH = 148
   const padTop = 18
@@ -159,15 +233,26 @@ export function TimelineCard({
   const svgW = Math.max(320, bars.length * (colW + gap) + 16)
 
   const scalePos = (v: number) => (v / (maxPositive + maxNegative || 1)) * plotH
-  const durationPoints = bars
-    .map((b, i) => {
-      const x = 8 + i * (colW + gap) + colW / 2
-      const y = padTop + plotH - (b.durationMs / maxDur) * plotH
-      return `${x.toFixed(1)},${y.toFixed(1)}`
-    })
-    .join(' ')
 
-  // Turn groups for the turn ribbon underneath
+  const metricSegments = useMemo(() => {
+    if (metric === 'none') return []
+    const segs: string[] = []
+    let cur: string[] = []
+    bars.forEach((b, i) => {
+      const val = barMetricValue(b, metric)
+      if (val === null) {
+        if (cur.length > 1) segs.push(cur.join(' '))
+        cur = []
+        return
+      }
+      const x = 8 + i * (colW + gap) + colW / 2
+      const y = padTop + plotH - (val / metricCeiling) * plotH
+      cur.push(`${x.toFixed(1)},${y.toFixed(1)}`)
+    })
+    if (cur.length > 1) segs.push(cur.join(' '))
+    return segs
+  }, [bars, metric, colW, gap, padTop, plotH, metricCeiling])
+
   const turnBands = useMemo(() => {
     const groups: Array<{ turn: number; count: number; firstStep: number }> = []
     for (const b of bars) {
@@ -178,39 +263,94 @@ export function TimelineCard({
     return groups
   }, [bars])
 
+  const activeTps = activeBar ? barMetricValue(activeBar, 'throughput') : null
+  const metricStroke = metric === 'cache' ? 'var(--teal)' : metric === 'throughput' ? 'var(--blue)' : 'var(--amber)'
+
   return (
-    <div className="ac-card">
+    <div
+      className="ac-card"
+      tabIndex={overview ? 0 : undefined}
+      onKeyDown={e => {
+        if (!overview) return
+        if (e.key === '0') setOverviewZoom(1)
+        else if (e.key === '+' || e.key === '=') setOverviewZoom(z => Math.min(16, Math.round(z * 1.25 * 100) / 100))
+        else if (e.key === '-') setOverviewZoom(z => Math.max(1, Math.round((z / 1.25) * 100) / 100))
+      }}
+    >
       <div className="ac-card-hdr">
         <span className="ac-card-title">{t(locale, 'timeline.title')}</span>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
           <div className="ac-pills">
             <button
               className={`ac-pill ${granularity === 'step' ? 'on' : ''}`}
-              onClick={() => setGranularity('step')}
+              onClick={() => {
+                setGranularity('step')
+                setOverviewZoom(1)
+              }}
             >
               {t(locale, 'timeline.step')}
             </button>
             <button
               className={`ac-pill ${granularity === 'turn' ? 'on' : ''}`}
-              onClick={() => setGranularity('turn')}
+              onClick={() => {
+                setGranularity('turn')
+                setOverviewZoom(1)
+              }}
             >
               {t(locale, 'timeline.turn')}
             </button>
           </div>
           <div className="ac-pills">
-            <button className={`ac-pill ${mode === 'total' ? 'on' : ''}`} onClick={() => setMode('total')}>
+            <button
+              className={`ac-pill ${mode === 'total' ? 'on' : ''}`}
+              onClick={() => {
+                setMode('total')
+                setOverviewZoom(1)
+              }}
+            >
               {t(locale, 'timeline.total')}
             </button>
-            <button className={`ac-pill ${mode === 'delta' ? 'on' : ''}`} onClick={() => setMode('delta')}>
+            <button
+              className={`ac-pill ${mode === 'delta' ? 'on' : ''}`}
+              onClick={() => {
+                setMode('delta')
+                setOverviewZoom(1)
+              }}
+            >
               {t(locale, 'timeline.delta')}
             </button>
           </div>
-          <button className={`ac-btn sm ${overview ? 'on' : ''}`} onClick={() => setOverview(v => !v)}>
+          <button
+            className={`ac-btn sm ${overview ? 'on' : ''}`}
+            onClick={() => {
+              setOverview(v => !v)
+              setOverviewZoom(1)
+            }}
+          >
             {t(locale, 'timeline.overview')}
           </button>
-          <button className={`ac-btn sm ${showDuration ? 'on' : ''}`} onClick={() => setShowDuration(v => !v)}>
-            {t(locale, 'timeline.duration')}
-          </button>
+          {overview && overviewZoom > 1 && (
+            <button
+              className="ac-btn sm on"
+              title={t(locale, 'timeline.zoomReset')}
+              onClick={() => setOverviewZoom(1)}
+            >
+              ×{overviewZoom.toFixed(1).replace(/\.0$/, '')}
+            </button>
+          )}
+          <select
+            className="ac-select"
+            value={metric}
+            aria-label={t(locale, 'timeline.metric')}
+            title={t(locale, 'timeline.metric')}
+            onChange={e => setMetric(e.target.value as TimelineMetric)}
+            style={{ fontSize: 11, padding: '2px 6px' }}
+          >
+            <option value="duration">{t(locale, 'timeline.metricDuration')}</option>
+            <option value="throughput">{t(locale, 'timeline.metricThroughput')}</option>
+            <option value="cache">{t(locale, 'timeline.metricCache')}</option>
+            <option value="none">{t(locale, 'timeline.metricNone')}</option>
+          </select>
         </div>
       </div>
 
@@ -225,8 +365,13 @@ export function TimelineCard({
               <span>{mode === 'delta' && maxNegative > 0 ? `-${fmtTokens(maxNegative)}` : '0'}</span>
             </div>
 
-            <div className="ac-timeline-scroll">
-              <svg width={overview ? '100%' : svgW} height={chartH} viewBox={`0 0 ${svgW} ${chartH}`} preserveAspectRatio="none">
+            <div className="ac-timeline-scroll" ref={scrollRef}>
+              <svg
+                width={overview ? `${Math.round(overviewZoom * 100)}%` : svgW}
+                height={chartH}
+                viewBox={`0 0 ${svgW} ${chartH}`}
+                preserveAspectRatio="none"
+              >
                 {[0, 0.25, 0.5, 0.75].map(frac => {
                   const y = padTop + frac * plotH
                   return (
@@ -314,26 +459,27 @@ export function TimelineCard({
                   )
                 })}
 
-                {showDuration && bars.length > 1 && (
-                  <>
-                    <polyline
-                      fill="none"
-                      stroke="var(--bg-card)"
-                      strokeWidth="3.5"
-                      strokeLinejoin="round"
-                      points={durationPoints}
-                      pointerEvents="none"
-                    />
-                    <polyline
-                      fill="none"
-                      stroke="var(--amber)"
-                      strokeWidth="1.5"
-                      strokeLinejoin="round"
-                      points={durationPoints}
-                      pointerEvents="none"
-                    />
-                  </>
-                )}
+                {metric !== 'none' &&
+                  metricSegments.map((pts, idx) => (
+                    <g key={idx}>
+                      <polyline
+                        fill="none"
+                        stroke="var(--bg-card)"
+                        strokeWidth="3.5"
+                        strokeLinejoin="round"
+                        points={pts}
+                        pointerEvents="none"
+                      />
+                      <polyline
+                        fill="none"
+                        stroke={metricStroke}
+                        strokeWidth="1.5"
+                        strokeLinejoin="round"
+                        points={pts}
+                        pointerEvents="none"
+                      />
+                    </g>
+                  ))}
               </svg>
 
               {!overview && (
@@ -354,11 +500,13 @@ export function TimelineCard({
               )}
             </div>
 
-            {showDuration && (
+            {metric === 'none' ? (
+              <div className="ac-tl-axis ac-tl-axis-r" aria-hidden="true" />
+            ) : (
               <div className="ac-tl-axis ac-tl-axis-r">
-                <span>{fmtDuration(maxDur)}</span>
-                <span>{fmtDuration(maxDur * 0.5)}</span>
-                <span>0s</span>
+                <span>{formatMetricTick(metricCeiling, metric)}</span>
+                <span>{formatMetricTick(metricCeiling * 0.5, metric)}</span>
+                <span>{formatMetricTick(0, metric)}</span>
               </div>
             )}
           </div>
@@ -369,13 +517,14 @@ export function TimelineCard({
                 <strong>
                   Turn {activeBar.turn} · Step {activeBar.step}
                 </strong>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                   <span style={{ color: 'var(--fg-1)' }}>
                     Est: {fmtTokens(activeBar.total)} ({activeBar.deltaTotal >= 0 ? `+${fmtTokens(activeBar.deltaTotal)}` : fmtTokens(activeBar.deltaTotal)})
                     {activeBar.actualInput !== undefined && ` · In: ${fmtTokens(activeBar.actualInput)}`}
                     {activeBar.actualOutput !== undefined && ` · Out: ${fmtTokens(activeBar.actualOutput)}`}
-                    {` · ${fmtDuration(activeBar.durationMs)}`}
                   </span>
+                  <span className="ac-src-chip">{fmtDuration(activeBar.durationMs)}</span>
+                  {activeTps !== null && <span className="ac-src-chip">{Math.round(activeTps)} tok/s</span>}
                   {onJumpTrajectory && (
                     <button className="ac-btn sm" onClick={() => onJumpTrajectory(activeBar.step)}>
                       {t(locale, 'tab.trajectory')} #{activeBar.step}

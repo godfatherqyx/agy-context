@@ -13,13 +13,11 @@ import {
 } from './agyParser.js'
 import { getPluginDataDir, readLiveIndex } from './dshLinker.js'
 import {
-  dshSummaryOf,
   findDshSessionFile,
   getDshHome,
   parseDshSessionWithContent,
-  scanDshSessions,
 } from './dshParser.js'
-import { buildOverview } from './overviewAggregator.js'
+import { buildOverview, getCachedDshSummaries, getCachedSessionChoices } from './overviewAggregator.js'
 
 const VERSION = '0.1.0'
 const PROTOCOL_VERSION = '2024-11-05'
@@ -140,6 +138,7 @@ export const TOOLS = [
         range: { type: 'string', enum: ['today', '7d', '30d', 'all'] },
         sourceFilter: { type: 'string', enum: ['all', 'antigravity', 'dsh'] },
         day: { type: 'string' },
+        revision: { type: 'string' },
       },
     },
     _meta: {
@@ -155,6 +154,7 @@ export const TOOLS = [
       properties: {
         sessionId: { type: 'string' },
         kind: { type: 'string', enum: ['antigravity', 'dsh'] },
+        revision: { type: 'string' },
       },
     },
     _meta: {
@@ -320,11 +320,14 @@ export function handleToolCall(
         range: (typeof args.range === 'string' ? args.range : prefs.defaultRange) as 'today' | '7d' | '30d' | 'all',
         agyRoot,
         dshHome,
+        pluginDataDir,
       })
-      summaryLines.push(
-        `Context Insights opened: ${ov.kpis.sessionCount} sessions (${ov.kpis.antigravityCount} Antigravity, ${ov.kpis.dshCount} DSH).`,
-        `Billed tokens: ${fmtTokens(ov.kpis.billedTokens)} | Cache hit: ${fmtPct(ov.kpis.cacheHitRate)} | Est. cost: ${formatCost(ov.kpis.costUsd, prefs.currency)} | DSH MCP runs: ${ov.kpis.dshMcpRuns}.`,
-      )
+      if ('kpis' in ov) {
+        summaryLines.push(
+          `Context Insights opened: ${ov.kpis.sessionCount} sessions (${ov.kpis.antigravityCount} Antigravity, ${ov.kpis.dshCount} DSH).`,
+          `Billed tokens: ${fmtTokens(ov.kpis.billedTokens)} | Cache hit: ${fmtPct(ov.kpis.cacheHitRate)} | Est. cost: ${formatCost(ov.kpis.costUsd, prefs.currency)} | DSH MCP runs: ${ov.kpis.dshMcpRuns}.`,
+        )
+      }
     } else if (snap) {
       const pct = snap.current.contextWindow > 0 ? snap.current.total / snap.current.contextWindow : 0
       summaryLines.push(
@@ -349,10 +352,7 @@ export function handleToolCall(
         activeConversationId: snap?.id ?? null,
         activeDshSessionId: dshSessionId ?? null,
         preferences: prefs,
-        availableSessions: agyEntries.slice(0, 25).map(e => ({
-          id: e.conversationId,
-          mtimeMs: e.mtimeMs,
-        })),
+        availableSessions: getCachedSessionChoices(agyEntries, dshHome, pluginDataDir),
       },
     }
   }
@@ -362,9 +362,17 @@ export function handleToolCall(
       range: (args.range as 'today' | '7d' | '30d' | 'all') || '30d',
       sourceFilter: (args.sourceFilter as 'all' | 'antigravity' | 'dsh') || 'all',
       day: typeof args.day === 'string' && args.day ? args.day : undefined,
+      revision: typeof args.revision === 'string' && args.revision ? args.revision : undefined,
       agyRoot,
       dshHome,
+      pluginDataDir,
     })
+    if ('unchanged' in ov) {
+      return {
+        content: [{ type: 'text', text: 'Overview unchanged' }],
+        structuredContent: ov,
+      }
+    }
     return {
       content: [{ type: 'text', text: `Overview: ${ov.kpis.sessionCount} sessions` }],
       structuredContent: ov,
@@ -375,14 +383,22 @@ export function handleToolCall(
     const agyEntries = scanAgySessions(agyRoot)
     const reqId = typeof args.sessionId === 'string' && args.sessionId.trim() ? args.sessionId.trim() : undefined
     const reqKind = args.kind === 'dsh' ? 'dsh' : 'antigravity'
+    const reqRev = typeof args.revision === 'string' && args.revision ? args.revision : undefined
 
     if (reqKind === 'dsh' && reqId) {
       const f = findDshSessionFile(reqId, undefined, dshHome)
-      const parsed = f ? parseDshSessionWithContent(f.filePath) : null
+      if (!f) {
+        return { content: [{ type: 'text', text: `DSH session not found: ${reqId}` }], isError: true }
+      }
+      const revision = `dsh:${f.sessionId}:${f.size}:${f.mtimeMs}`
+      if (reqRev && reqRev === revision) {
+        return { content: [{ type: 'text', text: 'Session unchanged' }], structuredContent: { unchanged: true, revision } }
+      }
+      const parsed = parseDshSessionWithContent(f.filePath, { includeFullContent: false })
       if (!parsed) {
         return { content: [{ type: 'text', text: `DSH session not found: ${reqId}` }], isError: true }
       }
-      const snap = dshDetailToSnapshot(parsed.detail)
+      const snap = { ...dshDetailToSnapshot(parsed.detail), revision }
       return {
         content: [{ type: 'text', text: `DSH session ${snap.id}` }],
         structuredContent: { snapshot: snap },
@@ -393,13 +409,18 @@ export function handleToolCall(
     if (!entry) {
       return { content: [{ type: 'text', text: 'No Antigravity session found' }], isError: true }
     }
+    const liveConv = liveIndex.conversations[entry.conversationId]
+    const revision = `agy:${entry.conversationId}:${entry.size}:${entry.mtimeMs}:${liveConv?.updatedAt ?? 0}:${Object.keys(liveIndex.dshCalls).length}`
+    if (reqRev && reqRev === revision) {
+      return { content: [{ type: 'text', text: 'Session unchanged' }], structuredContent: { unchanged: true, revision } }
+    }
     const snap = parseAgyTranscript(entry, { liveIndex, dshHome })
     if (!snap) {
       return { content: [{ type: 'text', text: `Failed to parse session ${entry.conversationId}` }], isError: true }
     }
     return {
       content: [{ type: 'text', text: `Session ${snap.id}` }],
-      structuredContent: { snapshot: snap },
+      structuredContent: { snapshot: { ...snap, revision } },
     }
   }
 
@@ -451,12 +472,7 @@ export function handleToolCall(
     const cwd = typeof args.cwd === 'string' && args.cwd.trim() ? args.cwd.trim() : undefined
 
     if (listOnly || !sessionId) {
-      const files = scanDshSessions(dshHome)
-      const summaries = []
-      for (const f of files.slice(0, 60)) {
-        const parsed = parseDshSessionWithContent(f.filePath)
-        if (parsed) summaries.push(dshSummaryOf(parsed.detail))
-      }
+      const summaries = getCachedDshSummaries(dshHome, pluginDataDir, 60)
       return {
         content: [{ type: 'text', text: `Found ${summaries.length} DSH sessions` }],
         structuredContent: { sessions: summaries },

@@ -175,7 +175,7 @@ interface CacheEntry {
   snapshot: SessionSnapshot
 }
 
-const MAX_AGY_CACHE = 48
+const MAX_AGY_CACHE = 96
 const agyCache = new Map<string, CacheEntry>()
 
 export function parseAgyTranscript(
@@ -375,6 +375,7 @@ export function parseAgyTranscript(
         durationMs: genDur,
         tool: name,
         command: cmd,
+        description: typeof args.toolSummary === 'string' && args.toolSummary.trim() ? args.toolSummary.trim() : undefined,
         programs: progs,
         exitCode: parsed.exitCode,
         status: isErr ? 'error' : parsed.status,
@@ -393,6 +394,12 @@ export function parseAgyTranscript(
             bumpTally(dl.programTally, pr)
           }
           const parsed = parseCommandExitFromText(bodyText)
+          const cmdDesc =
+            typeof (c as Record<string, unknown>).name === 'string' && String((c as Record<string, unknown>).name).trim()
+              ? String((c as Record<string, unknown>).name).trim()
+              : typeof args.toolSummary === 'string' && args.toolSummary.trim()
+                ? args.toolSummary.trim()
+                : undefined
           commands.push({
             id: `agy-cmd-${genStepIdx}-${commands.length}`,
             step: genStepIdx,
@@ -401,6 +408,7 @@ export function parseAgyTranscript(
             durationMs: genDur,
             tool: name,
             command: cmd,
+            description: cmdDesc,
             programs: progs,
             exitCode: parsed.exitCode,
             status: isErr ? 'error' : parsed.status,

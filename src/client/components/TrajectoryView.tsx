@@ -56,6 +56,7 @@ export function TrajectoryView({
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [dshSubDetails, setDshSubDetails] = useState<Record<string, DshSessionDetail | null>>({})
   const [openDshSubIds, setOpenDshSubIds] = useState<Set<string>>(() => new Set())
+  const [visibleLimit, setVisibleLimit] = useState(80)
 
   const baseTime = steps[0]?.time ?? 0
   const turns = useMemo(() => {
@@ -162,6 +163,18 @@ export function TrajectoryView({
     }
   }
 
+  const effectiveLimit = useMemo(() => {
+    if (search.trim()) return filtered.length
+    if (highlightStep !== null && highlightStep !== undefined) {
+      const idx = filtered.findIndex(s => s.step === highlightStep)
+      if (idx >= visibleLimit) return idx + 20
+    }
+    return visibleLimit
+  }, [filtered, visibleLimit, search, highlightStep])
+
+  const visibleSteps = useMemo(() => filtered.slice(0, effectiveLimit), [filtered, effectiveLimit])
+  const remainingCount = filtered.length - visibleSteps.length
+
   const totalDur = steps.reduce((a, b) => a + (b.durationMs ?? 0), 0)
 
   return (
@@ -233,7 +246,7 @@ export function TrajectoryView({
         <div className="ac-empty">{t(locale, 'traj.empty')}</div>
       ) : (
         <div className="ac-traj-list">
-          {filtered.map(st => {
+          {visibleSteps.map(st => {
             const expanded = expandedIds.has(st.id)
             const full = loadedFull[st.id]
             const isRaw = rawIds.has(st.id)
@@ -408,6 +421,13 @@ export function TrajectoryView({
               </div>
             )
           })}
+          {remainingCount > 0 && (
+            <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 4 }}>
+              <button className="ac-btn sm" onClick={() => setVisibleLimit(v => v + 80)}>
+                {t(locale, 'common.loadMore', { n: remainingCount })}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

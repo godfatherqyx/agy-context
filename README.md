@@ -124,7 +124,7 @@ npm run install-plugin
 
 - **Step / Turn 粒度**：支持逐请求步骤或按轮次聚合查看。
 - **全量（Total）/ 增量（Delta）**：Total 模式展示窗口累计高度；切换到 **Delta** 模式后，新增内容向上堆叠，而触发 **Compaction 压缩** 时（如图中 `#6` 步回收 `-42.8k`）会清晰向下延伸为负向柱体。
-- **总览（Overview）与耗时曲线**：一键将长会话压缩为连续比例带，免横向滚动查看整场压缩轨迹；勾选 **耗时曲线** 即可叠加半透明折线与光晕，快速识别耗时异常的慢步骤。
+- **总览（Overview）、滚轮缩放与 4 路指标曲线**：一键将长会话压缩为连续比例带，在总览模式下支持 **鼠标滚轮水平缩放（`1×–16×`）**、`Shift+滚轮` 平移、`×N` 重置与 `0 / + / -` 快捷键；在柱状图模式下垂直滚轮直接横向滚动。右上角指标选择器支持在 **耗时（Duration）/ 输出速度（Throughput）/ 缓存命中（Cache）/ 无曲线** 之间切换，切换 **无曲线** 时保留右侧坐标留白保持排版稳定。
 - **里程碑旗标与步骤摘要**：在关键步骤上方自动打上 **压缩、技能、子智能体、DSH MCP、最大增量、耗时最长、错误** 等彩色旗标；图表下方提供 **User / In / Response** 三行通俗摘要与服务商实际 `In / Cache / Out` 对照，支持一键跳转到 **执行轨迹**。
 
 ### 🧭 上下文浏览器 — 深入查看任意请求内容
@@ -144,7 +144,7 @@ npm run install-plugin
 ![文件活动与命令执行](./docs/file-activity-commands.png)
 
 - **文件活动（File Activity）**：每个被访问的文件汇总为一行，统计 `R 读取 / W 写入 / S 搜索 / 图片` 次数以及 `+新增 / -删除` 估算行数；展开行即可查看分步操作日志，**点击文件名** 会直接调用 Antigravity 原生协议在侧栏打开该文件源码。
-- **命令执行（Command Executions）**：双栏布局。左栏展示全局汇总与可点击过滤的 **程序分布（Programs）** 排行榜（如 `npx / vitest / tsc / rg / git`）以及 **最慢 / 失败** 快捷视角；右栏展示具体命令行、退出码状态与输出预览。
+- **命令执行（Command Executions）**：双栏布局。左栏展示全局汇总与可点击过滤的 **程序分布（Programs）** 排行榜（如 `npx / vitest / tsc / rg / git`）以及 **最慢 / 失败** 快捷视角；右栏在折叠行中优先展示该命令的 **执行意图说明（Description / `toolSummary`）** 与命令行、退出码状态，展开后可查看完整命令与输出。
 
 ---
 
@@ -202,7 +202,7 @@ npm run install-plugin
 ## 注意事项与架构设计
 
 - **100% 本地隐私安全**：所有解析、费用计算与可视化均在本地闭环完成，不发送任何外网请求或遥测数据；内置测试用例（`tests/agy-context.test.mjs`）及本 README 全部配图均由合成模拟数据生成，不含任何真实环境路径或会话内容。
-- **按需加载与内存边界**：列表扫描优先读取紧凑版 `transcript.jsonl`，仅在点击展开长条目时才从 `transcript_full.jsonl` 按需读取完整载荷；DSH 多帧 Zstd 解码采用 `MAX_CACHE = 64` 有界 LRU 缓存，长期运行也不会无限增长。
+- **按需加载、持久化摘要缓存与增量跳过**：列表扫描优先读取紧凑版 `transcript.jsonl`，仅在点击展开长条目时才从 `transcript_full.jsonl` 按需读取完整载荷（大分类与长轨迹自动分页）；跨会话洞察将轻量摘要持久化至 `${PLUGIN_DATA}/overview-cache.v1.json`，并通过 `revision` 指纹实现无变更秒级跳过与有界 LRU 缓存（DSH 128 / AGY 96）。
 - **估算值与实际值对照**：上下文 7 分类采用启发式密度估算以便统一横向对比；当日志中存在模型返回 `actualInputTokens` / `actualCacheReadTokens` / `actualOutputTokens` 时，时间线与统计卡片会优先呈现实际计费数据。详细原理请查阅 [架构与数据流](./docs/architecture.md) 与 [模型定价映射说明](./docs/model-pricing-mapping.md)。
 
 ---

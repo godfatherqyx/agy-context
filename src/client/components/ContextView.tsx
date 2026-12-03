@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { dayKeyOf, fmtPct, fmtTokens } from '../../shared/categories.js'
 import { t } from '../../shared/i18n.js'
 import { formatCost } from '../../shared/pricing.js'
-import type { CostCurrency, Locale, SessionSnapshot, TimelineGranularity, TimelineMode } from '../../shared/types.js'
+import type { CostCurrency, Locale, SessionSnapshot, TimelineGranularity, TimelineMetric, TimelineMode } from '../../shared/types.js'
 import { CommandExecutionsCard, ContextBrowserCard, EventsCard, FileActivityCard } from './DetailCards.js'
 import { TimelineCard } from './TimelineCard.js'
 import { StackedCompositionBar, TimingDonutCard, TokenDonutCard } from './shared.js'
@@ -15,7 +15,7 @@ export function ContextView({
   snapshot,
   defaultGranularity,
   defaultMode,
-  defaultDurationCurve,
+  defaultMetric,
   onInspectDsh,
   onOpenFleet,
   onJumpTrajectory,
@@ -26,7 +26,7 @@ export function ContextView({
   snapshot: SessionSnapshot
   defaultGranularity: TimelineGranularity
   defaultMode: TimelineMode
-  defaultDurationCurve: boolean
+  defaultMetric: TimelineMetric
   onInspectDsh: (sessionId?: string, jobId?: string) => void
   onOpenFleet: () => void
   onJumpTrajectory: (step: number) => void
@@ -34,6 +34,7 @@ export function ContextView({
   const [pinnedStep, setPinnedStep] = useState<number | null>(null)
   const topTools = Object.entries(snapshot.toolTally).sort((a, b) => b[1] - a[1]).slice(0, 6)
   const topProgs = Object.entries(snapshot.programTally).sort((a, b) => b[1] - a[1]).slice(0, 5)
+  const subagentCount = snapshot.fleet.nodes.filter(n => n.kind === 'subagent').length
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -116,6 +117,10 @@ export function ContextView({
                   </span>
                 ))}
                 <span className="ac-ledger-chip">
+                  <span>{t(locale, 'stats.subagents')}</span>
+                  <b>{subagentCount}</b>
+                </span>
+                <span className="ac-ledger-chip">
                   <span>{t(locale, 'stats.compactions')}</span>
                   <b>{snapshot.compactions}</b>
                 </span>
@@ -177,7 +182,7 @@ export function ContextView({
         onJumpTrajectory={onJumpTrajectory}
         defaultGranularity={defaultGranularity}
         defaultMode={defaultMode}
-        defaultDurationCurve={defaultDurationCurve}
+        defaultMetric={defaultMetric}
       />
 
       <ContextBrowserCard

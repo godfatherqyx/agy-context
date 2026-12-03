@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { t } from '../../shared/i18n.js'
-import type { UserPreferences } from '../../shared/types.js'
+import type { TimelineMetric, UserPreferences } from '../../shared/types.js'
 
 export function SettingsModal({
   prefs,
@@ -85,12 +85,20 @@ export function SettingsModal({
         </div>
 
         <div className="ac-form-row">
-          <span>{t(loc, 'settings.durationCurve')}</span>
-          <input
-            type="checkbox"
-            checked={draft.showDurationCurve}
-            onChange={e => setDraft({ ...draft, showDurationCurve: e.target.checked })}
-          />
+          <span>{t(loc, 'timeline.metric')}</span>
+          <select
+            className="ac-select"
+            value={draft.defaultTimelineMetric ?? (draft.showDurationCurve ? 'duration' : 'none')}
+            onChange={e => {
+              const m = e.target.value as TimelineMetric
+              setDraft({ ...draft, defaultTimelineMetric: m, showDurationCurve: m !== 'none' })
+            }}
+          >
+            <option value="duration">{t(loc, 'timeline.metricDuration')}</option>
+            <option value="throughput">{t(loc, 'timeline.metricThroughput')}</option>
+            <option value="cache">{t(loc, 'timeline.metricCache')}</option>
+            <option value="none">{t(loc, 'timeline.metricNone')}</option>
+          </select>
         </div>
 
         <div className="ac-form-row">

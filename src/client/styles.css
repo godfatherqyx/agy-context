@@ -422,7 +422,29 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 .ac-tl-axis-r { text-align: left; width: 32px; }
-.ac-timeline-scroll { flex: 1; min-width: 0; overflow-x: auto; padding-bottom: 4px; }
+.ac-timeline-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 4px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+.ac-cmd-desc {
+  font-size: 11px;
+  color: var(--fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 14px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
 .ac-turns-strip { display: flex; margin-top: 2px; height: 14px; gap: 2px; }
 .ac-turn-band {
   font-size: 9.5px;

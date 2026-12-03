@@ -3,7 +3,7 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { t } from '../shared/i18n.js'
 import type {
@@ -31,11 +31,19 @@ const DEFAULT_PREFS: UserPreferences = {
   autoRefreshMs: 5000,
 }
 
+interface SessionChoice {
+  id: string
+  kind: SessionKind
+  title: string
+  updatedAt: number
+}
+
 interface InitialBootstrap {
   initialTab?: TabKey
   activeConversationId?: string | null
   activeDshSessionId?: string | null
   preferences?: UserPreferences
+  availableSessions?: SessionChoice[]
 }
 
 function DashboardApp() {
@@ -56,7 +64,11 @@ function DashboardApp() {
   const [sourceFilter, setSourceFilter] = useState<OverviewResponse['sourceFilter']>('all')
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
   const [overview, setOverview] = useState<OverviewResponse | null>(null)
+  const [sessionChoices, setSessionChoices] = useState<SessionChoice[]>([])
   const [loading, setLoading] = useState(false)
+
+  const sessionRevRef = useRef<string | null>(null)
+  const overviewRevRef = useRef<string | null>(null)
 
   const applyTheme = useCallback((ctx: ReturnType<App['getHostContext']>) => {
     if (!ctx) return
@@ -70,16 +82,22 @@ function DashboardApp() {
   }, [])
 
   const fetchSession = useCallback(
-    async (id: string | null, kind: SessionKind) => {
+    async (id: string | null, kind: SessionKind, force = false) => {
       if (!connected) return
-      setLoading(true)
+      if (!snapshot) setLoading(true)
       try {
+        const rev = !force && sessionRevRef.current ? sessionRevRef.current : undefined
         const res = await app.callServerTool({
           name: 'agy_ctx_session_detail',
-          arguments: { ...(id ? { sessionId: id } : {}), kind },
+          arguments: { ...(id ? { sessionId: id } : {}), kind, ...(rev ? { revision: rev } : {}) },
         })
-        const sc = res.structuredContent as { snapshot?: SessionSnapshot } | undefined
+        const sc = res.structuredContent as { unchanged?: boolean; revision?: string; snapshot?: SessionSnapshot } | undefined
+        if (sc?.unchanged) {
+          if (sc.revision) sessionRevRef.current = sc.revision
+          return
+        }
         if (sc?.snapshot) {
+          sessionRevRef.current = sc.snapshot.revision ?? null
           setSnapshot(sc.snapshot)
           setSessionId(sc.snapshot.id)
           setSessionKind(sc.snapshot.kind)
@@ -90,19 +108,30 @@ function DashboardApp() {
         setLoading(false)
       }
     },
-    [app, connected],
+    [app, connected, snapshot],
   )
 
   const fetchOverview = useCallback(
-    async (r: OverviewResponse['range'], sf: OverviewResponse['sourceFilter'], day: string | null) => {
+    async (r: OverviewResponse['range'], sf: OverviewResponse['sourceFilter'], day: string | null, force = false) => {
       if (!connected) return
       try {
+        const rev = !force && overviewRevRef.current ? overviewRevRef.current : undefined
         const res = await app.callServerTool({
           name: 'agy_ctx_overview',
-          arguments: { range: r, sourceFilter: sf, ...(day ? { day } : {}) },
+          arguments: { range: r, sourceFilter: sf, ...(day ? { day } : {}), ...(rev ? { revision: rev } : {}) },
         })
-        const sc = res.structuredContent as OverviewResponse | undefined
-        if (sc && sc.kpis) setOverview(sc)
+        const sc = res.structuredContent as (OverviewResponse & { unchanged?: boolean }) | undefined
+        if (sc?.unchanged) {
+          if (sc.revision) overviewRevRef.current = sc.revision
+          return
+        }
+        if (sc && sc.kpis) {
+          overviewRevRef.current = sc.revision ?? null
+          setOverview(sc)
+          setSessionChoices(
+            sc.sessions.slice(0, 60).map(s => ({ id: s.id, kind: s.kind, title: s.title, updatedAt: s.updatedAt })),
+          )
+        }
       } catch {
         // ignore
       }
@@ -130,7 +159,11 @@ function DashboardApp() {
       }
       if (sc.initialTab) setTab(sc.initialTab)
       if (sc.activeDshSessionId) setDshDeepTarget(sc.activeDshSessionId)
+      if (Array.isArray(sc.availableSessions) && sc.availableSessions.length > 0) {
+        setSessionChoices(sc.availableSessions)
+      }
       if (sc.activeConversationId) {
+        sessionRevRef.current = null
         setSessionId(sc.activeConversationId)
         setSessionKind('antigravity')
       }
@@ -148,16 +181,20 @@ function DashboardApp() {
 
   useEffect(() => {
     if (!connected) return
-    void fetchSession(sessionId, sessionKind)
-    void fetchOverview(range, sourceFilter, selectedDay)
-  }, [connected, sessionId, sessionKind, range, sourceFilter, selectedDay, fetchSession, fetchOverview])
+    if (tab !== 'insights') {
+      void fetchSession(sessionId, sessionKind)
+    } else {
+      void fetchOverview(range, sourceFilter, selectedDay)
+    }
+  }, [connected, tab, sessionId, sessionKind, range, sourceFilter, selectedDay, fetchSession, fetchOverview])
 
   useEffect(() => {
     if (!connected || !liveOn || prefs.autoRefreshMs <= 0) return
     const timer = setInterval(() => {
-      void fetchSession(sessionId, sessionKind)
       if (tab === 'insights') {
         void fetchOverview(range, sourceFilter, selectedDay)
+      } else {
+        void fetchSession(sessionId, sessionKind)
       }
     }, prefs.autoRefreshMs)
     return () => clearInterval(timer)
@@ -185,6 +222,7 @@ function DashboardApp() {
   }
 
   const handleOpenSession = (id: string, kind: SessionKind) => {
+    sessionRevRef.current = null
     setSessionId(id)
     setSessionKind(kind)
     setHighlightStep(null)
@@ -196,8 +234,8 @@ function DashboardApp() {
     setTab('trajectory')
   }
 
-  const agyList = overview?.sessions.filter(s => s.kind === 'antigravity') ?? []
-  const dshList = overview?.sessions.filter(s => s.kind === 'dsh') ?? []
+  const agyList = sessionChoices.filter(s => s.kind === 'antigravity')
+  const dshList = sessionChoices.filter(s => s.kind === 'dsh')
 
   return (
     <div className="ac-shell">
@@ -233,7 +271,7 @@ function DashboardApp() {
         </nav>
 
         <div className="ac-hdr-right">
-          {overview && overview.sessions.length > 0 && (
+          {sessionChoices.length > 0 && (
             <select
               className="ac-select"
               value={`${sessionKind}:${sessionId ?? ''}`}
@@ -268,8 +306,13 @@ function DashboardApp() {
           <button
             className="ac-btn"
             onClick={() => {
-              void fetchSession(sessionId, sessionKind)
-              void fetchOverview(range, sourceFilter, selectedDay)
+              if (tab === 'insights') {
+                overviewRevRef.current = null
+                void fetchOverview(range, sourceFilter, selectedDay, true)
+              } else {
+                sessionRevRef.current = null
+                void fetchSession(sessionId, sessionKind, true)
+              }
             }}
           >
             {t(locale, 'hdr.refresh')}
@@ -307,11 +350,18 @@ function DashboardApp() {
             sourceFilter={sourceFilter}
             selectedDay={selectedDay}
             onChangeRange={r => {
+              overviewRevRef.current = null
               setRange(r)
               setSelectedDay(null)
             }}
-            onChangeSource={setSourceFilter}
-            onSelectDay={setSelectedDay}
+            onChangeSource={sf => {
+              overviewRevRef.current = null
+              setSourceFilter(sf)
+            }}
+            onSelectDay={d => {
+              overviewRevRef.current = null
+              setSelectedDay(d)
+            }}
             onOpenSession={handleOpenSession}
           />
         )}
@@ -325,7 +375,7 @@ function DashboardApp() {
               snapshot={snapshot}
               defaultGranularity={prefs.defaultGranularity}
               defaultMode={prefs.defaultTimelineMode}
-              defaultDurationCurve={prefs.showDurationCurve}
+              defaultMetric={prefs.defaultTimelineMetric ?? (prefs.showDurationCurve ? 'duration' : 'none')}
               onInspectDsh={handleInspectDsh}
               onOpenFleet={() => setTab('fleet')}
               onJumpTrajectory={handleJumpTrajectory}

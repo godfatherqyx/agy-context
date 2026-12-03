@@ -48,6 +48,7 @@ const ZH: Record<string, string> = {
   'stats.commands': '命令执行',
   'stats.compactions': '上下文压缩',
   'stats.dshCalls': 'DSH MCP 调用',
+  'stats.subagents': '子代理',
   'stats.cost': '预估费用',
   'stats.cacheHit': '缓存命中',
   'stats.todayUsage': '今日',
@@ -73,6 +74,12 @@ const ZH: Record<string, string> = {
   'timeline.overview': '总览',
   'timeline.dna': 'DNA',
   'timeline.duration': '耗时曲线',
+  'timeline.metric': '曲线指标',
+  'timeline.metricDuration': '耗时',
+  'timeline.metricThroughput': '输出速度',
+  'timeline.metricCache': '缓存命中',
+  'timeline.metricNone': '无曲线',
+  'timeline.zoomReset': '重置缩放',
   'timeline.empty': '暂无请求时间线数据',
   'timeline.briefUser': 'User',
   'timeline.briefIn': 'In',
@@ -204,6 +211,7 @@ const ZH: Record<string, string> = {
   'settings.autoRefresh': '自动刷新间隔',
   'settings.save': '保存',
   'settings.close': '关闭',
+  'common.loadMore': '加载更多 ({n} 项剩余)',
 }
 
 const EN: Record<string, string> = {
@@ -254,6 +262,7 @@ const EN: Record<string, string> = {
   'stats.commands': 'Commands',
   'stats.compactions': 'Compactions',
   'stats.dshCalls': 'DSH MCP Calls',
+  'stats.subagents': 'Subagents',
   'stats.cost': 'Est. Cost',
   'stats.cacheHit': 'Cache Hit',
   'stats.todayUsage': 'Today',
@@ -279,6 +288,12 @@ const EN: Record<string, string> = {
   'timeline.overview': 'Overview',
   'timeline.dna': 'DNA',
   'timeline.duration': 'Duration',
+  'timeline.metric': 'Metric',
+  'timeline.metricDuration': 'Duration',
+  'timeline.metricThroughput': 'Throughput',
+  'timeline.metricCache': 'Cache',
+  'timeline.metricNone': 'None',
+  'timeline.zoomReset': 'Reset zoom',
   'timeline.empty': 'No timeline requests recorded yet',
   'timeline.briefUser': 'User',
   'timeline.briefIn': 'In',
@@ -410,6 +425,7 @@ const EN: Record<string, string> = {
   'settings.autoRefresh': 'Auto Refresh Interval',
   'settings.save': 'Save',
   'settings.close': 'Close',
+  'common.loadMore': 'Load more ({n} remaining)',
 }
 
 export function t(locale: Locale, key: string, vars?: Record<string, string | number>): string {

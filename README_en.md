@@ -121,7 +121,7 @@ A 7-color stacked composition bar scaled to the model's full context window, fol
 ![Context Timeline in Delta Mode with Duration Curve](./docs/context-timeline-delta.png)
 
 - **Step / Turn & Total / Delta**: Inspect every model request or aggregate by turn. In **Delta** mode, new tokens stack upward while compactions (e.g., Step `#6` reclaiming `-42.8k`) drop clearly below the baseline.
-- **Overview & Duration Curve**: Squash long sessions to fit pane width without horizontal scrolling, and overlay the smoothed duration curve to spot slow steps at a glance.
+- **Overview, Wheel Zoom & 4-Way Metric Curve**: Squash long sessions to fit pane width; in Overview mode, use the **mouse wheel to zoom (`1×–16×`)**, `Shift+wheel` to pan, and `0 / + / -` or the `×N` chip to reset (in bar-chart mode, the vertical wheel pans horizontally). Switch the metric picker between **Duration**, **Throughput (`tok/s`)**, **Cache (`%`)**, and **None** (keeping the right-axis gutter stable).
 - **Milestone Flags & Step Brief**: Flags highlight compactions, skills, subagents, DSH MCP delegations, max growth, longest step, and errors; click any bar to pin its **User / In / Response** brief and jump straight to **Trajectory**.
 
 ### 🧭 Context Browser — Open Any Request's Payload
@@ -141,7 +141,7 @@ A 7-color stacked composition bar scaled to the model's full context window, fol
 ![File Activity and Command Executions Cards](./docs/file-activity-commands.png)
 
 - **File Activity**: Aggregates per-file `Read / Write / Search / Image` counts and `+added / -removed` line deltas. Expanding a row reveals every operation; clicking a file name opens it directly inside Antigravity via `com.google.antigravity/toggle-aux-pane`.
-- **Command Executions**: Two-column layout pairing a clickable **Programs** distribution rail & **Slowest / Failing** shortcuts on the left with full command lines, durations, exit codes, and previews on the right.
+- **Command Executions**: Two-column layout pairing a clickable **Programs** distribution rail & **Slowest / Failing** shortcuts on the left with command intent descriptions (`description` / `toolSummary`), shell lines, exit codes, and previews on the right.
 
 ---
 
@@ -191,7 +191,7 @@ Visualize multi-agent workflows combining the Antigravity coordinator, `invoke_s
 ## Good to Know
 
 - **100% Local & Privacy-Safe**: Zero telemetry or external network requests. All built-in tests (`tests/agy-context.test.mjs`) and every screenshot in this documentation are rendered from synthetic demo fixtures containing zero personal paths or real transcripts.
-- **On-Demand Payloads & Bounded Cache**: Initial views parse compact `transcript.jsonl`, fetching full contents from `transcript_full.jsonl` only on row expansion; decoded DSH V4 logs are held in a bounded LRU cache (`MAX_CACHE = 64`).
+- **On-Demand Payloads, Disk Summary Cache & Revision Fast-Path**: Initial views parse compact `transcript.jsonl` and paginate long browser/trajectory lists, fetching full contents from `transcript_full.jsonl` only on row expansion. Overview summaries persist to `${PLUGIN_DATA}/overview-cache.v1.json` alongside a `revision` unchanged fast-path and bounded LRU caches (DSH 128 / AGY 96).
 - **Further Technical Docs**: Read [docs/architecture.md](./docs/architecture.md) for data flow & parser internals, and [docs/model-pricing-mapping.md](./docs/model-pricing-mapping.md) for rate & peak/off-peak pricing rules.
 
 ---

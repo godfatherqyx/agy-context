@@ -195,7 +195,8 @@ interface CacheEntry {
   detail: DshSessionDetail
 }
 
-const MAX_CACHE = 64
+const MAX_CACHE = 128
+const MAX_FULL_CONTENT_CACHE = 16
 const sessionCache = new Map<string, CacheEntry>()
 
 function getCached(filePath: string, size: number, mtimeMs: number): DshSessionDetail | null {
@@ -320,7 +321,11 @@ export interface ParsedDshInternal {
 
 const fullContentCache = new Map<string, ParsedDshInternal>()
 
-export function parseDshSessionWithContent(filePath: string): ParsedDshInternal | null {
+export function parseDshSessionWithContent(
+  filePath: string,
+  opts?: { includeFullContent?: boolean },
+): ParsedDshInternal | null {
+  const includeFull = opts?.includeFullContent !== false
   let fst
   try {
     fst = statSync(filePath)
@@ -331,6 +336,10 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
   const cacheKey = `${filePath}:${fst.size}:${fst.mtimeMs}`
   const existingInternal = fullContentCache.get(cacheKey)
   if (existingInternal) return existingInternal
+  if (!includeFull) {
+    const cachedDetail = getCached(filePath, fst.size, fst.mtimeMs)
+    if (cachedDetail) return { detail: cachedDetail, fullContentById: new Map() }
+  }
 
   const rawBuf = readFileSync(filePath)
   const text = decompressZstdFrames(rawBuf)
@@ -819,6 +828,9 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
             durationMs: dur,
             tool: toolName,
             command: cmd,
+            description: typeof callInfo.argsObj.description === 'string' && callInfo.argsObj.description.trim()
+              ? callInfo.argsObj.description.trim()
+              : undefined,
             programs: progs,
             exitCode: exitParsed.exitCode,
             status: isErr ? 'error' : exitParsed.status,
@@ -993,11 +1005,13 @@ export function parseDshSessionWithContent(filePath: string): ParsedDshInternal 
 
   setCached(filePath, fst.size, fst.mtimeMs, detail)
   const result: ParsedDshInternal = { detail, fullContentById }
-  if (fullContentCache.size >= MAX_CACHE) {
-    const first = fullContentCache.keys().next().value
-    if (first) fullContentCache.delete(first)
+  if (includeFull) {
+    if (fullContentCache.size >= MAX_FULL_CONTENT_CACHE) {
+      const first = fullContentCache.keys().next().value
+      if (first) fullContentCache.delete(first)
+    }
+    fullContentCache.set(cacheKey, result)
   }
-  fullContentCache.set(cacheKey, result)
   return result
 }
 
@@ -1009,7 +1023,7 @@ export function parseDshSession(filePath: string): DshSessionDetail | null {
   } catch {
     return null
   }
-  return parseDshSessionWithContent(filePath)?.detail ?? null
+  return parseDshSessionWithContent(filePath, { includeFullContent: false })?.detail ?? null
 }
 
 export function dshSummaryOf(detail: DshSessionDetail): DshSummaryPreview {

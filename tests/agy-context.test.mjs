@@ -591,3 +591,93 @@ test('Multi-day sessions attribute only today usage to today range and historica
     rmSync(base, { recursive: true, force: true })
   }
 })
+
+test('Persistent overview cache, revision unchanged fast-path, hostToday, and command descriptions work cleanly', () => {
+  const fx = createFixtures()
+  try {
+    // Inject toolSummary on run_command in Antigravity fixture
+    const tPath = join(fx.agyHome, 'brain', fx.convId, '.system_generated', 'logs', 'transcript.jsonl')
+    const raw = readFileSync(tPath, 'utf8').replace(
+      '{"CommandLine":"\\"git status --short\\""}',
+      '{"CommandLine":"\\"git status --short\\"","toolSummary":"\\"Check git working tree\\""}',
+    )
+    writeFileSync(tPath, raw, 'utf8')
+    writeFileSync(join(fx.agyHome, 'brain', fx.convId, '.system_generated', 'logs', 'transcript_full.jsonl'), raw, 'utf8')
+
+    // 1. Initial calls populate overview-cache.v1.json and return revisions
+    const r1 = rpcCall(
+      [],
+      [
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'agy_ctx_overview', arguments: { range: 'all' } } },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'agy_ctx_session_detail', arguments: { sessionId: fx.convId, kind: 'antigravity' } } },
+        { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'agy_ctx_dsh_session', arguments: { listOnly: true } } },
+      ],
+      { DSH_HOME: fx.dshHome, AGY_HOME: fx.agyHome, PLUGIN_DATA: fx.pluginData },
+    )
+
+    const ov = r1[0].result.structuredContent
+    assert.ok(ov.revision && typeof ov.revision === 'string', 'overview has revision')
+    assert.ok(ov.hostToday && /^\d{4}-\d{2}-\d{2}$/.test(ov.hostToday), 'overview has hostToday')
+
+    const snap = r1[1].result.structuredContent.snapshot
+    assert.ok(snap.revision && typeof snap.revision === 'string', 'snapshot has revision')
+    assert.equal(snap.commands[0].description, 'Check git working tree', 'command description captured from toolSummary')
+
+    const dshList = r1[2].result.structuredContent.sessions
+    assert.equal(dshList.length, 1)
+
+    const cacheFile = join(fx.pluginData, 'overview-cache.v1.json')
+    const diskCache = JSON.parse(readFileSync(cacheFile, 'utf8'))
+    assert.equal(diskCache.version, 2)
+    assert.ok(diskCache.entries[`antigravity:${fx.convId}`], 'Antigravity summary persisted to disk cache')
+    assert.ok(diskCache.entries[`dsh:${fx.dshSessionId}`], 'DSH summary persisted to disk cache')
+
+    // 2. Subsequent calls with matching revision return unchanged: true without full payload
+    const r2 = rpcCall(
+      [],
+      [
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'agy_ctx_overview', arguments: { range: 'all', revision: ov.revision } } },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'agy_ctx_session_detail', arguments: { sessionId: fx.convId, kind: 'antigravity', revision: snap.revision } } },
+      ],
+      { DSH_HOME: fx.dshHome, AGY_HOME: fx.agyHome, PLUGIN_DATA: fx.pluginData },
+    )
+    assert.equal(r2[0].result.structuredContent.unchanged, true)
+    assert.equal(r2[0].result.structuredContent.revision, ov.revision)
+    assert.equal(r2[1].result.structuredContent.unchanged, true)
+    assert.equal(r2[1].result.structuredContent.revision, snap.revision)
+
+    // 3. Modifying the transcript invalidates revision and returns fresh snapshot
+    writeFileSync(
+      tPath,
+      raw +
+        JSON.stringify({
+          step_index: 7,
+          source: 'MODEL',
+          type: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          created_at: '2026-11-27T12:00:15Z',
+          model: 'gemini-4-neon-high',
+          input_tokens: 100,
+          cache_read_tokens: 900,
+          output_tokens: 50,
+          content: 'All done.',
+        }) +
+        '\n',
+      'utf8',
+    )
+    const r3 = rpcCall(
+      [],
+      [
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'agy_ctx_session_detail', arguments: { sessionId: fx.convId, kind: 'antigravity', revision: snap.revision } } },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'agy_ctx_overview', arguments: { range: 'all', revision: ov.revision } } },
+      ],
+      { DSH_HOME: fx.dshHome, AGY_HOME: fx.agyHome, PLUGIN_DATA: fx.pluginData },
+    )
+    assert.ok(r3[0].result.structuredContent.snapshot, 'updated file returns fresh snapshot')
+    assert.notEqual(r3[0].result.structuredContent.snapshot.revision, snap.revision)
+    assert.ok(r3[1].result.structuredContent.kpis, 'updated file invalidates overview revision')
+    assert.notEqual(r3[1].result.structuredContent.revision, ov.revision)
+  } finally {
+    rmSync(fx.base, { recursive: true, force: true })
+  }
+})

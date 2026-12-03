@@ -45,6 +45,7 @@ export function ContextBrowserCard({
   const [loadedFull, setLoadedFull] = useState<Record<string, StepContentResponse>>({})
   const [loadingIds, setLoadingIds] = useState<Set<string>>(() => new Set())
   const [rawIds, setRawIds] = useState<Set<string>>(() => new Set())
+  const [catLimits, setCatLimits] = useState<Partial<Record<Category, number>>>({})
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -191,7 +192,13 @@ export function ContextBrowserCard({
                   </span>
                 </button>
                 {isOpen &&
-                  list.map(it => {
+                  (() => {
+                    const limit = search.trim() ? list.length : (catLimits[cat.key] ?? 60)
+                    const visibleList = list.slice(0, limit)
+                    const remaining = list.length - visibleList.length
+                    return (
+                      <>
+                        {visibleList.map(it => {
                     const expanded = expandedIds.has(it.id)
                     const full = loadedFull[it.id]
                     const isRaw = rawIds.has(it.id)
@@ -263,6 +270,19 @@ export function ContextBrowserCard({
                       </div>
                     )
                   })}
+                        {remaining > 0 && (
+                          <div style={{ padding: '6px 10px', borderTop: 'var(--line-fine)', display: 'flex', justifyContent: 'center' }}>
+                            <button
+                              className="ac-btn sm"
+                              onClick={() => setCatLimits(prev => ({ ...prev, [cat.key]: limit + 80 }))}
+                            >
+                              {t(locale, 'common.loadMore', { n: remaining })}
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )
+                  })()}
               </div>
             )
           })}
@@ -488,7 +508,12 @@ export function CommandExecutionsCard({
     const q = query.trim().toLowerCase()
     return commands.filter(c => {
       if (statusFilter === 'error' && c.status !== 'error') return false
-      if (q && !c.command.toLowerCase().includes(q) && !c.programs.some(p => p.toLowerCase().includes(q))) {
+      if (
+        q &&
+        !c.command.toLowerCase().includes(q) &&
+        !(c.description ?? '').toLowerCase().includes(q) &&
+        !c.programs.some(p => p.toLowerCase().includes(q))
+      ) {
         return false
       }
       return true
@@ -609,6 +634,7 @@ export function CommandExecutionsCard({
                       #{cmd.step} · {fmtDuration(cmd.durationMs)}
                     </span>
                   </div>
+                  {cmd.description && <div className="ac-cmd-desc">{cmd.description}</div>}
                   {isOpen && (
                     <div style={{ paddingLeft: 14, display: 'flex', flexDirection: 'column', gap: 4 }}>
                       <pre className="ac-code">{cmd.command}</pre>

@@ -42,7 +42,10 @@ Antigravity Lifecycle Hooks                          ▼
 ### 2. Multi-Frame Zstd DSH Parser (`src/server/dshParser.ts`)
 - DeepSeek Harness V4 durable session logs (`session.v4.jsonl.zstd`) are written as concatenated Zstd frames (often hundreds to thousands of frames per session).
 - `decompressZstdFrames()` scans for the 4-byte Zstd frame magic (`0x28 0xb5 0x2f 0xfd`) and invokes Node.js 22+ built-in `zlib.zstdDecompressSync()` frame-by-frame—with lookahead retry for false-positive magic bytes inside payloads and tail-trim resilience when reading an actively growing log.
-- Maintains a **bounded LRU cache (`MAX_CACHE = 64`)** keyed by `(filePath, size, mtimeMs)` to avoid re-decoding unchanged `.jsonl.zstd` logs while bounding resident memory.
+- **bounded LRU + persistent disk cache**:
+  - Decoded `DshSessionDetail` objects are kept in a `MAX_CACHE = 128` in-memory LRU cache (`dshParser.ts`) while heavy `fullContentById` maps are kept in a separate `MAX_FULL_CONTENT_CACHE = 16` cache and skipped entirely during overview scans.
+  - Compact per-session summaries (`SessionOverviewSummary`) are persisted to `${PLUGIN_DATA}/overview-cache.v1.json` (`CACHE_VERSION = 2`, 512-entry cap), keyed by `(size, mtimeMs, liveIndex)`.
+  - `agy_ctx_overview` and `agy_ctx_session_detail` support a `revision` fast-path returning `{ unchanged: true, revision }` before parsing or serializing payloads when nothing on disk has changed.
 
 ### 3. Live & Historical DSH MCP Linker (`src/server/dshLinker.ts` & `src/hooks/trackContext.ts`)
 - `hooks.json` registers `node ./dist/track-context.mjs` on:

@@ -27,6 +27,8 @@ export type TimelineGranularity = 'step' | 'turn'
 
 export type TimelineMode = 'total' | 'delta'
 
+export type TimelineMetric = 'duration' | 'throughput' | 'cache' | 'none'
+
 export interface ContextBreakdown {
   system: number
   tools: number
@@ -200,6 +202,7 @@ export interface CommandExecution {
   durationMs: number
   tool: string
   command: string
+  description?: string
   programs: string[]
   exitCode: number | null
   status: 'ok' | 'error' | 'running' | 'unknown'
@@ -401,6 +404,7 @@ export interface SessionSnapshot {
   dshCalls: DshMcpCallRecord[]
   trajectory: TrajectoryStep[]
   dailyLedger?: Record<string, SessionDayLedger>
+  revision?: string
 }
 
 export interface DshToolSchemaItem {
@@ -492,6 +496,8 @@ export interface OverviewTallyItem {
 
 export interface OverviewResponse {
   generatedAt: number
+  hostToday?: string
+  revision?: string
   range: 'today' | '7d' | '30d' | 'all'
   sourceFilter: 'all' | 'antigravity' | 'dsh'
   kpis: {
@@ -541,5 +547,6 @@ export interface UserPreferences {
   defaultGranularity: TimelineGranularity
   defaultTimelineMode: TimelineMode
   showDurationCurve: boolean
+  defaultTimelineMetric?: TimelineMetric
   autoRefreshMs: number
 }
